@@ -177,8 +177,8 @@ namespace AIMeter
         }
 
         /// <summary>
-        /// Update check: GitHub for the zip and script builds; in the Microsoft Store package only the Store's own answer,
-        /// because the Store installs updates by itself.
+        /// Update check: GitHub for the zip and script builds. The Microsoft Store package has no check of its own:
+        /// the Store updates it, and a button asks the Store on request and has it install what it finds.
         /// </summary>
         private void BuildUpdates()
         {
@@ -188,12 +188,7 @@ namespace AIMeter
             var rows = new List<FrameworkElement>();
             if (Native.IsPackaged)
             {
-                rows.Add(Row(Ui.Glyph("\uE895", 20, "Text"), L.T("Check for updates"),
-                    L.T("Shows the updates waiting in the Microsoft Store"),
-                    Toggle(S.UpdateCheck, v => { S.UpdateCheck = v; recheck(); })));
-                if (S.UpdateCheck && C.StoreUpdateWaiting)
-                    rows.Add(Row(null, L.T("An update is waiting in the Microsoft Store"), null,
-                        Button(L.T("Open the Store"), () => Process.Start("ms-windows-store://downloadsandupdates"), true)));
+                rows.Add(StoreUpdateRow());
             }
             else
             {
@@ -208,6 +203,30 @@ namespace AIMeter
                         Button(L.T("Release page"), () => Controller.OpenReleasePage(latest), true)));
             }
             Group(rows.ToArray());
+        }
+
+        /// <summary>Microsoft Store package: what the Store said about updates, and the next step the user can take.</summary>
+        private FrameworkElement StoreUpdateRow()
+        {
+            string status = L.T("Updates are installed by the Microsoft Store");
+            FrameworkElement action = Button(L.T("Check for updates"), () => C.CheckStoreUpdate(this), false);
+            switch (C.StoreUpdate)
+            {
+                case StoreUpdateState.Checking: status = L.T("Checking for updates…"); action = null; break;
+                case StoreUpdateState.UpToDate: status = L.T("AI Meter is up to date"); break;
+                case StoreUpdateState.Unreachable: status = L.T("Couldn't reach the Microsoft Store"); break;
+                case StoreUpdateState.Available:
+                    status = L.T("An update is available");
+                    action = Button(L.T("Update"), () => C.InstallStoreUpdate(this), true);
+                    break;
+                case StoreUpdateState.Installing: status = L.T("Updating…"); action = null; break;
+                case StoreUpdateState.Failed:
+                    status = L.T("Couldn't update. Try again from the Microsoft Store.");
+                    action = Button(L.T("Open the Store"), () => Process.Start("ms-windows-store://downloadsandupdates"), false);
+                    break;
+                default: break;   // Idle: nothing asked yet, the opening text and button stand.
+            }
+            return Row(Ui.Glyph("\uE895", 20, "Text"), "Microsoft Store", status, action);
         }
     }
 }

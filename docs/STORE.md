@@ -56,7 +56,16 @@ The Store installs updates by itself, and Store policy does not allow an app to 
 
 The packaged app makes no download at all today. The optional managed Pi ([below](#optional-download-managed-pi)) is switched off in the Store build (`OfferedInStoreBuild` is `false`) until the listing discloses it; once on, it will be the only download the packaged app can make (one of two archives, as the user chooses), which is not an update of AI Meter and happens only when the user presses its button in Settings.
 
-Instead, with **Settings → About → Check for updates** on, once a day it asks the Store, through Windows' `StoreContext.GetAppAndOptionalStorePackageUpdatesAsync`, whether an update is waiting, and if so shows *An update is waiting in the Microsoft Store* with a button that opens the Store's downloads page. This uses the Windows metadata already referenced by the MSIX build (`Windows.Services.winmd`), with no new dependency. It only answers for a copy installed from the Store; a sideloaded package reports nothing. It has not been verified on a Store install yet: check it when the next version reaches the Store.
+The packaged app does not look for updates by itself. In **Settings → About**, *Check for updates* asks the Store, through Windows' `StoreContext.GetAppAndOptionalStorePackageUpdatesAsync`, whether an update is available; if there is one, *Update* calls `RequestDownloadAndInstallStorePackageUpdatesAsync`, and the Store shows its own confirmation, downloads the update and closes the app to install it. This is [Microsoft's procedure](https://learn.microsoft.com/windows/apps/package-and-deploy/package-updates-from-store) for a packaged desktop app: both calls are made from the UI thread, with the Store context tied to the Settings window (`IInitializeWithWindow`). At start-up the packaged app calls `RegisterApplicationRestart`, so that Windows starts it again after an update closed it. All of this uses the Windows metadata already referenced by the MSIX build (`Windows.Services.winmd`), with no new dependency.
+
+Up to 0.13.1 the app made the query alone, once a day and in the background. On a Store install of 0.12.0 that query was seen to leave the update in the Store's download queue as *paused* (2026-11-28, `SearchForUpdatesWithPausedAdd` in the `Microsoft-Windows-Store/Operational` log); whether a paused item also holds back the Store's automatic update is not known. That is why the background query was removed.
+
+**Not verified on a Store install yet**, and it can be only there, because a sideloaded package gets no answer from the Store. Check with the first Store release that carries it, ideally through a [package flight](https://learn.microsoft.com/windows/apps/publish/package-flights) before the public release:
+
+- *Check for updates* finds a pending update and leaves no paused item in Microsoft Store → Downloads;
+- *Update* installs it;
+- the app starts again by itself afterwards, without opening the panel;
+- with the app left running, the Store's automatic update still arrives.
 
 ## Submission answers
 
@@ -158,5 +167,5 @@ Without the `STORE_*` values the registered package has the placeholder identity
   - Claude Desktop and VS Code keep their MCP configuration in `%APPDATA%`. *Connect* edits the file when it exists; when it does not, the Store build creates nothing and tells the user how to have the app create it (Claude Desktop: Settings → Developer → Edit Config; VS Code: *MCP: Open User Configuration*), with the entry to paste by hand. The backup of the previous file lands in the private copy.
 - AI apps start AI Meter through the execution alias `%LOCALAPPDATA%\Microsoft\WindowsApps\AIMeter.exe` (`Program.LaunchCommand`), which survives Store updates. The relay script is `%USERPROFILE%\.aimeter\mcp.ps1`, since other apps cannot read a package's private folders. Disconnect AI apps in Settings → AI apps before uninstalling, or their `ai-meter` entries point at a missing alias.
 - The package declares only English as its language ([Store listing](#store-listing)); the interface languages are unchanged.
-- No GitHub update check: the Store updates the package, and Settings → About only shows whether the Store has an update waiting.
+- No GitHub update check: the Store updates the package, and in Settings → About a button asks the Store for an update and has it installed.
 - The managed Pi, once the Store build offers it and the user installs it, lives on Windows in `%USERPROFILE%\.aimeter\managed\pi` for the same reason as the relay script (the copy inside WSL is in the Linux home, outside the package): other programs cannot read a package's private folders. Removing the app does not remove it; the *Remove* button in Settings does, together with the keys copied into it.

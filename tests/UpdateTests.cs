@@ -156,8 +156,9 @@ namespace AIMeter
                 "Check for updates", "Include pre-releases", "AI Meter {0} is available", "Installed version: {0}", "Release page",
                 "Looks for new versions on GitHub once a day",
                 "Beta and release candidate versions, which can be less stable",
-                "Shows the updates waiting in the Microsoft Store",
-                "An update is waiting in the Microsoft Store", "Open the Store",
+                "Updates are installed by the Microsoft Store", "Checking for updates…", "AI Meter is up to date",
+                "Couldn't reach the Microsoft Store", "An update is available", "Update", "Updating…",
+                "Couldn't update. Try again from the Microsoft Store.", "Open the Store",
             };
             try
             {

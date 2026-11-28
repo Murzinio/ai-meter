@@ -1,19 +1,24 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace AIMeter
 {
+    /// <summary>Microsoft Store package only: the steps of an update the user asked for in Settings.</summary>
+    internal enum StoreUpdateState { Idle, Checking, UpToDate, Available, Installing, Failed, Unreachable }
+
     internal partial class Controller
     {
         // The first tick waits for the desktop to settle; later ticks only test whether a day has passed.
         private readonly DispatcherTimer updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
         private bool updateRunning;
 
-        /// <summary>Microsoft Store package only: the Store reported a pending update at the last check.</summary>
-        internal bool StoreUpdateWaiting { get; private set; }
+        /// <summary>Microsoft Store package only: where the update the user asked about stands.</summary>
+        internal StoreUpdateState StoreUpdate { get; private set; }
 
         private void StartUpdateChecks()
         {
@@ -29,9 +34,11 @@ namespace AIMeter
         /// <summary>
         /// Check once a day, or after a Settings change that reset UpdateCheckedAt. The attempt is recorded before the
         /// request, so being offline or rate-limited never causes retries within the same day.
+        /// The Microsoft Store package never checks by itself: the Store updates it, and is asked only on request.
         /// </summary>
         internal void CheckForUpdate()
         {
+            if (Native.IsPackaged) return;
             if (updateRunning || !UpdateCheck.Enabled(Settings) || !UpdateCheck.Due(Settings.UpdateCheckedAt, DateTime.UtcNow)) return;
             Settings.UpdateCheckedAt = DateTime.UtcNow;
             Settings.Save();
@@ -39,17 +46,40 @@ namespace AIMeter
             bool preReleases = Settings.UpdatePreReleases;
             ThreadPool.QueueUserWorkItem(state =>
             {
-#if MSIX
-                if (Native.IsPackaged)
-                {
-                    bool waiting = StoreUpdates.Waiting();
-                    ui.BeginInvoke(new Action(() => { updateRunning = false; StoreUpdateWaiting = waiting; RefreshSettingsPage(); }));
-                    return;
-                }
-#endif
                 var found = UpdateCheck.Find(preReleases, UpdateCheck.Download);
                 ui.BeginInvoke(new Action(() => { updateRunning = false; ApplyUpdate(found); }));
             });
+        }
+
+        /// <summary>Microsoft Store package: ask the Store, on the user's request, whether an update is available.</summary>
+        internal void CheckStoreUpdate(Window owner)
+        {
+#if MSIX
+            if (StoreUpdate == StoreUpdateState.Checking || StoreUpdate == StoreUpdateState.Installing) return;
+            SetStoreUpdate(StoreUpdateState.Checking);
+            StoreUpdates.Find(new WindowInteropHelper(owner).Handle, available => ui.BeginInvoke(new Action(() =>
+                SetStoreUpdate(available == null ? StoreUpdateState.Unreachable : available.Value ? StoreUpdateState.Available : StoreUpdateState.UpToDate))));
+#endif
+        }
+
+        /// <summary>
+        /// Microsoft Store package: have the Store download and install the update just found. The Store asks the user
+        /// to confirm and closes the app to install; Windows starts it again (Native.RegisterRestartAfterUpdate).
+        /// </summary>
+        internal void InstallStoreUpdate(Window owner)
+        {
+#if MSIX
+            if (StoreUpdate != StoreUpdateState.Available) return;
+            SetStoreUpdate(StoreUpdateState.Installing);
+            StoreUpdates.Install(new WindowInteropHelper(owner).Handle, installed => ui.BeginInvoke(new Action(() =>
+                SetStoreUpdate(installed == null ? StoreUpdateState.Available : installed.Value ? StoreUpdateState.UpToDate : StoreUpdateState.Failed))));
+#endif
+        }
+
+        private void SetStoreUpdate(StoreUpdateState state)
+        {
+            StoreUpdate = state;
+            RefreshSettingsPage();
         }
 
         private void ApplyUpdate(SemVersion found)

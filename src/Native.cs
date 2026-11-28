@@ -699,6 +699,19 @@ namespace AIMeter
         internal static bool? PackagedOverride;
 #endif
 
+        private const int RESTART_NO_CRASH = 1, RESTART_NO_HANG = 2, RESTART_NO_REBOOT = 8;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int RegisterApplicationRestart(string commandLine, int flags);
+
+        /// <summary>
+        /// Ask Windows to start the app again, quietly as at sign-in, after an update closed it: the Store closes a
+        /// running app to install its update and does not bring it back. Not after a crash, a hang or a reboot, where
+        /// the startup task already applies and a second start would open the panel.
+        /// </summary>
+        public static void RegisterRestartAfterUpdate()
+        {
+            RegisterApplicationRestart("--startup", RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT);
+        }
+
         /// <summary>True if the app runs from its own MSIX package (Microsoft Store).</summary>
         public static bool IsPackaged
         {

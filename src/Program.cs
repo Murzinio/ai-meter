@@ -187,6 +187,7 @@ namespace AIMeter
 #if MSIX
                 atLogin = atLogin || (Native.IsPackaged && PackageStartup.LaunchedAtLogin);
 #endif
+                if (Native.IsPackaged) Native.RegisterRestartAfterUpdate();
                 var controller = new Controller(atLogin, showSignal, settingsSignal);
                 app.Startup += (o, e) => controller.Start();
                 app.Run();
