@@ -319,11 +319,33 @@ namespace AIMeter
         public static List<string> WslOutsideNotes(ProviderState p)
         {
             var notes = new List<string>();
-            // The estimate is the difference of two readings taken apart, and the two disagree by some hundreds of megabytes
-            // with nothing paged out (476 MB seen on an idle machine): below a gigabyte it says nothing.
-            if (p.WslOutside >= 4 * WorthStating) notes.Add(L.F("~{0} compressed or paged out by Windows", GpuMemory.Format(p.WslOutside)));
+            string pagedOut = WslPagedOutNote(p);
+            if (pagedOut != null) notes.Add(pagedOut);
             if (p.WslSwapUsed >= WorthStating) notes.Add(L.F("{0} in swap", GpuMemory.Format(p.WslSwapUsed)));
             return notes;
+        }
+
+        /// <summary>What Windows compressed or paged out of WSL's memory (an estimate); null when not worth stating.</summary>
+        public static string WslPagedOutNote(ProviderState p)
+        {
+            // The estimate is the difference of two readings taken apart, and the two disagree by some hundreds of megabytes
+            // with nothing paged out (476 MB seen on an idle machine): below a gigabyte it says nothing.
+            return p.WslOutside >= 4 * WorthStating ? L.F("~{0} compressed or paged out by Windows", GpuMemory.Format(p.WslOutside)) : null;
+        }
+
+        /// <summary>
+        /// The tooltip of WSL's line under the PC's bar: why Linux's figure and the PC's differ, then its models and
+        /// what it uses outside RAM.
+        /// </summary>
+        public static List<string> WslBranchLines(ProviderState p)
+        {
+            var lines = new List<string>();
+            if (p.WslHeld > 0)
+                lines.Add(L.F("WSL already uses {0} of the PC's physical memory. What Linux sees as available includes reusable cache and the room up to the virtual machine's limit. If WSL needs to grow, it takes the same memory available to Windows apps.", GpuMemory.Format(Math.Min(p.WslHeld, p.RamUsed))));
+            long models = p.Models.Where(m => m.Where == "WSL").Sum(m => m.Ram);
+            if (models > 0) lines.Add(L.F("Local models: {0}", GpuMemory.Format(models)));
+            lines.AddRange(WslOutsideNotes(p));
+            return lines;
         }
 
         /// <summary>Memory inside WSL, then what its models hold and what the virtual machine holds on Windows.</summary>

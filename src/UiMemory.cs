@@ -10,11 +10,11 @@ using System.Windows.Media.Imaging;
 namespace AIMeter
 {
     /// <summary>
-    /// The memory map of the local models card: for the graphics card, this PC and the WSL virtual machine, a bar
-    /// split into what holds the memory (the models, WSL, everything else) with the free part left empty. The models
-    /// keep one colour in every bar; a memory that is running out is told by the colour of its value.
-    /// The WSL machine is part of the PC's memory, so its share is a segment of the PC's bar and its own bar,
-    /// indented below, shows what happens inside it.
+    /// The memory map of the local models card: for the graphics card and this PC, a bar split into what holds the
+    /// memory (the models, WSL, everything else) with the free part left empty. The models keep one colour in every
+    /// bar; a memory that is running out is told by the colour of its value. The WSL machine is part of the PC's
+    /// memory, so it has no bar of its own: its share is a segment of the PC's bar, and a line joined to that segment
+    /// says what Linux sees inside it.
     /// </summary>
     internal partial class Ui
     {
@@ -27,10 +27,12 @@ namespace AIMeter
             public double Opacity = 1;
             public bool Wsl;         // Carries the WSL logo in the legend.
             public bool Room;        // Not in use: memory its holder may still take, drawn as an outline.
+            public bool Available;   // The free memory: the bar's track itself, so only the legend names it.
         }
 
         private const string OtherBrush = "Text3";
         private const double WslOpacity = 0.42;
+        private const string WslBrush = "Info";
 
         private const string ModelsBrush = "Info";
 
@@ -52,36 +54,24 @@ namespace AIMeter
         }
 
         /// <summary>
-        /// The PC's memory in use: Windows programs, the models among them, then the WSL virtual machine with its
-        /// models first. A model's figure can exceed what Windows counts for its place (memory paged out): it is
-        /// cut to that, so the segments never add up to more than is in use. After WSL comes its room: how much more
-        /// the virtual machine may take before its own ceiling, as far as the PC has it free.
+        /// The PC's physical memory: Windows' system and apps, the models among them, the WSL virtual machine with its
+        /// models first, then what is available, which the track shows. A model's figure can exceed what Windows
+        /// counts for its place (memory paged out): it is cut to that, so the segments never add up to more than is in
+        /// use. WSL's own ceiling is not drawn: what it may still take comes out of the same available memory.
         /// </summary>
         internal static List<MemoryPart> SystemMemoryParts(ProviderState p)
         {
             long wsl = Math.Min(p.WslHeld, p.RamUsed), windows = p.RamUsed - wsl;
             long modelsInWsl = Math.Min(p.Models.Where(m => m.Where == "WSL").Sum(m => m.Ram), wsl);
             long modelsOnWindows = Math.Min(p.Models.Where(m => m.Where != "WSL").Sum(m => m.Ram), windows);
-            long room = p.WslTotal > wsl ? Math.Min(p.WslTotal - wsl, Math.Max(0, p.RamTotal - p.RamUsed)) : 0;
-            string held = p.WslTotal > 0 ? GpuMemory.Pair(wsl, p.WslTotal) : GpuMemory.Format(wsl);
+            long available = Math.Max(0, p.RamTotal - p.RamUsed);
             return new List<MemoryPart>
             {
-                new MemoryPart { Name = "Windows " + GpuMemory.Format(windows), Bytes = windows - modelsOnWindows, Brush = OtherBrush },
+                new MemoryPart { Name = L.F("Windows system and apps {0}", GpuMemory.Format(windows)), Bytes = windows - modelsOnWindows, Brush = OtherBrush },
                 new MemoryPart { Bytes = modelsOnWindows, Brush = ModelsBrush },
                 new MemoryPart { Name = modelsInWsl + modelsOnWindows > 0 ? L.F("models {0}", GpuMemory.Format(modelsInWsl + modelsOnWindows)) : null, Bytes = modelsInWsl, Brush = ModelsBrush },
-                new MemoryPart { Name = wsl > 0 ? "WSL " + held : null, Bytes = wsl - modelsInWsl, Brush = "Info", Opacity = WslOpacity, Wsl = true },
-                new MemoryPart { Bytes = room, Brush = "Info", Opacity = WslOpacity, Room = true },
-            };
-        }
-
-        /// <summary>Memory in use inside WSL: its models, then everything else running there.</summary>
-        internal static List<MemoryPart> WslMemoryParts(ProviderState p)
-        {
-            long models = Math.Min(p.Models.Where(m => m.Where == "WSL").Sum(m => m.Ram), p.WslUsed);
-            return new List<MemoryPart>
-            {
-                new MemoryPart { Bytes = models, Brush = ModelsBrush },
-                new MemoryPart { Bytes = p.WslUsed - models, Brush = "Info", Opacity = WslOpacity },
+                new MemoryPart { Name = wsl > 0 ? "WSL " + GpuMemory.Format(wsl) : null, Bytes = wsl - modelsInWsl, Brush = WslBrush, Opacity = WslOpacity, Wsl = true },
+                new MemoryPart { Name = L.F("Available {0}", GpuMemory.Format(available)), Bytes = available, Brush = "Track", Available = true },
             };
         }
 
@@ -93,24 +83,58 @@ namespace AIMeter
             if (p.RamTotal > 0)
             {
                 var parts = SystemMemoryParts(p);
-                var row = MemoryRow(null, L.T("System memory"), p.RamUsed, p.RamTotal, parts, 5, SystemMemoryLines(p), 0);
+                var row = MemoryRow(null, L.T("PC physical memory"), p.RamUsed, p.RamTotal, parts, 5, SystemMemoryLines(p), 0);
                 row.Children.Add(Legend(parts));
+                if (p.WslTotal > 0) row.Children.Add(WslBranch(p));
                 yield return row;
             }
-            if (p.WslTotal > 0)
+        }
+
+        /// <summary>
+        /// WSL under the PC's bar, joined to its segment by a branch in the segment's colour: no bar of its own, since
+        /// the memory it holds is the PC's. The first line is what it holds of the PC's memory; the second, in a lesser
+        /// tone, what Linux sees inside the virtual machine, which counts reusable cache and the room up to its ceiling.
+        /// </summary>
+        private static FrameworkElement WslBranch(ProviderState p)
+        {
+            // The explanation is a paragraph: wrapped, where a plain tooltip would stretch it across the screen.
+            var tip = new TextBlock { Text = string.Join("\n", WslBranchLines(p)), TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
+            var branch = new Grid { Margin = new Thickness(2, 6, 0, 0), ToolTip = tip, Background = Brushes.Transparent };
+            branch.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            branch.ColumnDefinitions.Add(new ColumnDefinition());
+            var stem = Text("└─", 12, WslBrush);
+            stem.Opacity = WslOpacity;
+            stem.Margin = new Thickness(0, 0, 5, 0);
+            branch.Children.Add(stem);
+
+            var lines = new StackPanel();
+            Grid.SetColumn(lines, 1);
+            var top = new StackPanel { Orientation = Orientation.Horizontal };
+            var logo = WslLogo(12);
+            if (logo != null)
             {
-                var row = MemoryRow(WslLogo(13), L.T("Inside WSL"), p.WslUsed, p.WslTotal, WslMemoryParts(p), 4, WslMemoryLines(p), 18);
-                // Under memory pressure part of what WSL uses is no longer in RAM: said only then.
-                var notes = WslOutsideNotes(p);
-                if (notes.Count > 0)
-                {
-                    var note = Text(string.Join(" · ", notes), 11, "Text3");
-                    note.Margin = new Thickness(0, 3, 0, 0);
-                    note.TextWrapping = TextWrapping.Wrap;
-                    row.Children.Add(note);
-                }
-                yield return row;
+                logo.Margin = new Thickness(0, 0, 4, 0);
+                top.Children.Add(logo);
             }
+            string held = p.WslHeld > 0 ? L.F("WSL · {0} of physical memory in use", GpuMemory.Format(Math.Min(p.WslHeld, p.RamUsed))) : "WSL";
+            top.Children.Add(Text(held, 12, "Text2"));
+            lines.Children.Add(top);
+
+            var inside = Text(L.F("Linux sees about {0} available · WSL limit {1}", GpuMemory.Format(Math.Max(0, p.WslTotal - p.WslUsed)), GpuMemory.Format(p.WslTotal)), 11, "Text3");
+            inside.Margin = new Thickness(0, 2, 0, 0);
+            inside.TextWrapping = TextWrapping.Wrap;
+            lines.Children.Add(inside);
+            // Under memory pressure part of what WSL uses is no longer in RAM: said only then. Swap stays in the tooltip.
+            string pagedOut = WslPagedOutNote(p);
+            if (pagedOut != null)
+            {
+                var note = Text(pagedOut, 11, "Text3");
+                note.Margin = new Thickness(0, 2, 0, 0);
+                note.TextWrapping = TextWrapping.Wrap;
+                lines.Children.Add(note);
+            }
+            branch.Children.Add(lines);
+            return branch;
         }
 
         /// <summary>Where a model is, in the order of its facts: video memory, system memory, then what is not in memory.</summary>
@@ -178,8 +202,8 @@ namespace AIMeter
             track.SetResourceReference(Border.BackgroundProperty, "Track");
             bar.Children.Add(track);
             var segments = new Grid();
-            long free = Math.Max(0, total - parts.Sum(x => x.Bytes));
-            foreach (var part in parts.Where(x => x.Bytes > 0))
+            long free = Math.Max(0, total - parts.Where(x => !x.Available).Sum(x => x.Bytes));
+            foreach (var part in parts.Where(x => x.Bytes > 0 && !x.Available))
             {
                 segments.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(part.Bytes, GridUnitType.Star), MinWidth = height + 1.5 });
                 var segment = new Border { CornerRadius = new CornerRadius(height / 2), Margin = new Thickness(0, 0, 1.5, 0), Opacity = part.Opacity };
