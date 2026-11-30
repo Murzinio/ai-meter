@@ -52,7 +52,7 @@ namespace AIMeter
                 }
                 Logos[key] = bmp;
             }
-            if (bmp == null) return Monogram(id, size);
+            if (bmp == null) return Monogram(id, size, dark);
             var img = new Image { Source = bmp, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             // Round square web logos to match Windows app icons.
@@ -124,16 +124,18 @@ namespace AIMeter
         /// the Claude app is not installed, or a bundled logo cannot be read). An id without a brand colour in the palette gets a neutral
         /// background, since a missing resource would leave only white letters.
         /// </summary>
-        private static FrameworkElement Monogram(string id, double size)
+        private static FrameworkElement Monogram(string id, double size, bool dark)
         {
             string text = MonogramText(id);
             var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.24), VerticalAlignment = VerticalAlignment.Center };
-            bool hasBrand = new[] { "claude", "openai", "copilot", "antigravity", "grok" }.Contains(id) || Definitions.Get(id) != null;
+            bool hasBrand = new[] { "claude", "openai", "copilot", "antigravity", "grok", "modal" }.Contains(id) || Definitions.Get(id) != null;
             if (hasBrand) b.SetResourceReference(Border.BackgroundProperty, BrandBrush(id));
             else b.Background = Brushes.SlateGray;
+            // Modal's dark-theme brand green (#7FEE9F) is light enough that white letters would wash out.
+            Brush fg = id == "modal" && dark ? new SolidColorBrush(Color.FromRgb(0x08, 0x3D, 0x22)) : Brushes.White;
             b.Child = new TextBlock
             {
-                Text = text, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 1 ? 0.44 : 0.58),
+                Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 1 ? 0.44 : 0.58),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
             return b;
@@ -149,6 +151,7 @@ namespace AIMeter
                 case "copilot": return "GH";   // "C" and "G" already stand for Claude and ChatGPT.
                 case "antigravity": return "A";
                 case "grok": return "X";   // xAI's initial: "G" already stands for ChatGPT.
+                case "modal": return "Mo"; // "M" is Mistral's monogram in a definition.
             }
             var def = Definitions.Get(id);
             if (def != null && !string.IsNullOrEmpty(def.Monogram)) return def.Monogram;
@@ -218,6 +221,6 @@ namespace AIMeter
             return null;
         }
 
-        public static string BrandBrush(string id) { return id == "openai" ? "OpenAI" : id == "copilot" ? "Copilot" : id == "claude" ? "Claude" : id == "antigravity" ? "Antigravity" : id == "grok" ? "Grok" : "Brand." + id; }
+        public static string BrandBrush(string id) { return id == "openai" ? "OpenAI" : id == "copilot" ? "Copilot" : id == "claude" ? "Claude" : id == "antigravity" ? "Antigravity" : id == "grok" ? "Grok" : id == "modal" ? "Modal" : "Brand." + id; }
     }
 }

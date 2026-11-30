@@ -31,6 +31,7 @@ namespace AIMeter
             yield return new Service { Id = "copilot", Name = "GitHub Copilot", Logo = Ui.Logo("copilot", 28), On = S.CopilotEnabled, Set = v => S.CopilotEnabled = v };
             yield return new Service { Id = "antigravity", Name = "Google Antigravity", Logo = Ui.Logo("antigravity", 28), On = S.AntigravityEnabled, Set = v => S.AntigravityEnabled = v };
             yield return new Service { Id = "grok", Name = "Grok", Logo = Ui.Logo("grok", 28), On = S.GrokEnabled, Set = v => S.GrokEnabled = v };
+            yield return new Service { Id = "modal", Name = "Modal", Logo = Ui.Logo("modal", 28), On = S.ModalEnabled, Set = v => S.ModalEnabled = v };
             foreach (var def in Definitions.All)
             {
                 var d = def;
@@ -170,6 +171,8 @@ namespace AIMeter
                     return Found(AntigravityProvider.Detected()) + L.T("5-hour and weekly quotas of the Google AI plan in Antigravity, per model group, read with the Antigravity CLI sign-in");
                 case "grok":
                     return Found(GrokProvider.Detected()) + L.T("Weekly credits of your Grok subscription, as grok.com shows them, read with the Grok CLI sign-in.");
+                case "modal":
+                    return Found(ModalProvider.Detected()) + L.T("Spending of your Modal workspace this month, read with the Modal CLI");
                 case "local":
                     return L.T("Models loaded by Ollama, LM Studio, llama.cpp, llama-swap and vLLM, on Windows and in WSL: video memory, context and requests in progress");
             }
@@ -219,6 +222,11 @@ namespace AIMeter
                     rows.Add(Row(null, L.T("Grok CLI sign-in"),
                         L.T("Uses the Grok CLI sign-in, which the CLI renews. When the card asks for it, sign in again in the Grok CLI."), null));
                     break;
+                case "modal":
+                    rows.Add(Row(null, L.T("Modal CLI sign-in"),
+                        L.T("Uses the Modal CLI token saved in ~/.modal.toml by 'modal setup'."), null));
+                    rows.Add(BudgetRow("modal", monthOnly: true));
+                    break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
                         Toggle(S.LocalAgents, v => { S.LocalAgents = v; Changed(); })));
@@ -228,7 +236,7 @@ namespace AIMeter
                     break;
             }
             var def2 = Definitions.Get(id);
-            if (def2 != null && Json.Obj(def2.Raw, "spend") != null) rows.Add(BudgetRow(def2));
+            if (def2 != null && Json.Obj(def2.Raw, "spend") != null) rows.Add(BudgetRow(def2.Id));
             // A catalogue-only service never reaches the pill, so it has nothing to choose here.
             if (def2 == null || !def2.CatalogueOnly)
             {
@@ -285,11 +293,15 @@ namespace AIMeter
         }
 
         /// <summary>Edit a credit service's budget amount and period; an empty amount disables it.</summary>
-        private FrameworkElement BudgetRow(ServiceDefinition d)
+        private FrameworkElement BudgetRow(string id, bool monthOnly = false)
         {
             double amount;
             string period;
-            bool has = SpendTracker.Budget(S, d.Id, out amount, out period);
+            bool has = SpendTracker.Budget(S, id, out amount, out period);
+            // A month-only allowance (Modal) ignores a saved day or week, the same way ModalProvider.Allowance does.
+            // Forcing the label to "per month" while still showing that amount made the box and the allowance disagree.
+            if (monthOnly && period != "month") has = false;
+            if (monthOnly) period = "month";
             var box = new TextBox { Width = 80, FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0), Text = has ? amount.ToString("0.##", L.Culture) : "" };
             box.SetResourceReference(Control.ForegroundProperty, "Text");
             box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
@@ -306,23 +318,24 @@ namespace AIMeter
                 string t = box.Text.Trim().Replace("$", "").Replace("€", "");
                 bool ok = double.TryParse(t, NumberStyles.Float, L.Culture, out a) || double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out a);
                 string before;
-                S.Budgets.TryGetValue(d.Id, out before);
+                S.Budgets.TryGetValue(id, out before);
                 string after = ok && a > 0 ? a.ToString("R", CultureInfo.InvariantCulture) + "|" + chosen : null;
                 if (after == before) return;
-                if (after == null) S.Budgets.Remove(d.Id); else S.Budgets[d.Id] = after;
+                if (after == null) S.Budgets.Remove(id); else S.Budgets[id] = after;
                 Changed();
                 C.RefreshNow();
             };
             box.LostFocus += (o, e) => save();
             box.KeyDown += (o, e) => { if (e.Key == Key.Enter) save(); };
-            var per = Combo(new[]
-            {
-                Tuple.Create("day", L.T("per day")), Tuple.Create("week", L.T("per week")), Tuple.Create("month", L.T("per month")),
-            }, period, v => { chosen = v; save(); });
-            return Row(null, L.T("Spending budget"),
-                L.T("An amount per day, week or month, with a notification at 80% and 95%. Leave empty for no budget.") + " "
-                + L.T("Estimated spending is shown without remaining credit, forecasts or threshold alerts."),
-                Pair(frame, per));
+            var periods = monthOnly
+                ? new[] { Tuple.Create("month", L.T("per month")) }
+                : new[] { Tuple.Create("day", L.T("per day")), Tuple.Create("week", L.T("per week")), Tuple.Create("month", L.T("per month")) };
+            var per = Combo(periods, period, v => { chosen = v; save(); });
+            string about = monthOnly
+                ? L.T("A monthly allowance in US dollars, with a forecast and a notification at 80% and 95%. Leave empty to show this month's spending without a bar.")
+                : L.T("An amount per day, week or month, with a notification at 80% and 95%. Leave empty for no budget.") + " "
+                  + L.T("Estimated spending is shown without remaining credit, forecasts or threshold alerts.");
+            return Row(null, L.T("Spending budget"), about, Pair(frame, per));
         }
 
         /// <summary>
@@ -419,6 +432,7 @@ namespace AIMeter
                 case "copilot": return CopilotProvider.Detected();
                 case "antigravity": return AntigravityProvider.Detected();
                 case "grok": return GrokProvider.Detected();
+                case "modal": return ModalProvider.Detected();
             }
             var d = Definitions.Get(id);
             return d != null && d.Detected();

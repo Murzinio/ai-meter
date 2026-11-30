@@ -23,6 +23,7 @@ namespace AIMeter
         public bool CopilotEnabled { get; set; }
         public bool AntigravityEnabled { get; set; } // Google Antigravity quotas using the CLI's authentication.
         public bool GrokEnabled { get; set; }       // Grok weekly credits using the Grok CLI's authentication.
+        public bool ModalEnabled { get; set; }      // Modal workspace spend of the cycle, read with the Modal CLI's own sign-in.
         /// <summary>Definition-based services: id to enabled; missing entries follow local detection.</summary>
         public System.Collections.Generic.Dictionary<string, bool> Services { get; set; }
         public bool FindKeys { get; set; }          // Discover existing API keys in local apps on Windows and WSL.

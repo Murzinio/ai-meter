@@ -110,6 +110,7 @@ namespace AIMeter
             if (id == "copilot") return "GitHub Copilot";
             if (id == "antigravity") return "Antigravity";
             if (id == "grok") return "Grok";
+            if (id == "modal") return "Modal";
             var definition = Definitions.Get(id);
             return definition == null ? id : definition.Name;
         }

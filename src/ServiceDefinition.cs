@@ -180,7 +180,16 @@ namespace AIMeter
 
         public static string OnPath(string exe)
         {
-            var path = (Environment.GetEnvironmentVariable("PATH") ?? "") + ";" + (Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "");
+            return OnPath(exe, EnvironmentVariableTarget.Process) ?? OnPath(exe, EnvironmentVariableTarget.User);
+        }
+
+        /// <summary>
+        /// The program on the PATH of one target. With Machine this reads the system PATH live from the registry,
+        /// so a program added there is found even by a process whose own PATH was inherited before the change.
+        /// </summary>
+        public static string OnPath(string exe, EnvironmentVariableTarget target)
+        {
+            var path = Environment.GetEnvironmentVariable("PATH", target) ?? "";
             foreach (var dir in path.Split(';'))
             {
                 if (dir.Trim().Length == 0) continue;
@@ -196,7 +205,7 @@ namespace AIMeter
     {
         private static List<ServiceDefinition> all;
         /// <summary>Ignore definitions whose ids belong to providers implemented in code.</summary>
-        private static readonly string[] Reserved = { "claude", "openai", "copilot", "antigravity", "grok", "local" };
+        private static readonly string[] Reserved = { "claude", "openai", "copilot", "antigravity", "grok", "modal", "local" };
 
         public static string UserFolder { get { return Path.Combine(Settings.Folder, "providers"); } }
 

@@ -227,7 +227,11 @@ namespace AIMeter
             if (w.ResetsAt.HasValue)
             {
                 var r = w.ResetsAt.Value;
-                if (w.Spent != null) return L.F("renews {0}", r.ToString("d MMM", It));
+                // "Tue 01:00" names a weekday. Past a week that weekday comes around again, so a calendar month
+                // states the date, the same way a money limit does ("renews 1 Dec").
+                bool longWindow = w.Length.HasValue && w.Length.Value.TotalDays >= 8;
+                if (w.Spent != null || longWindow || (r - DateTime.Now).TotalDays >= 8)
+                    return L.F("renews {0}", r.ToString("d MMM", It));
                 if ((r - DateTime.Now).TotalHours < 24 && r.Date == DateTime.Today) return L.F("resets in {0}", Until(r));
                 if ((r - DateTime.Now).TotalHours < 24) return L.F("resets tomorrow {0}", r.ToString("HH:mm", It));
                 return L.F("resets {0}", r.ToString("ddd HH:mm", It));
