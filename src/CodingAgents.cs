@@ -300,6 +300,8 @@ namespace AIMeter
         /// <summary>
         /// agy keeps one row per conversation in conversation_summaries.db, with title, workspace, run status and last
         /// change as plain columns. The model is only in the conversation's own database, inside a protobuf blob.
+        /// agy has no other provider than the Google AI plan, so its sessions go with Antigravity's limits when that
+        /// card is shown.
         /// </summary>
         private static IEnumerable<Found> Antigravity(Probe p, Place pl)
         {
@@ -315,7 +317,7 @@ namespace AIMeter
                 if (rows == null) return list;
                 foreach (var r in rows)
                 {
-                    var f = new Found { Agent = "Antigravity CLI", Title = S0(r, 1), Updated = GoTime(S0(r, 4)) ?? DateTime.MinValue };
+                    var f = new Found { Agent = "Antigravity CLI", Provider = "google-antigravity", Title = S0(r, 1), Updated = GoTime(S0(r, 4)) ?? DateTime.MinValue };
                     var uris = Json.ParseAny(S0(r, 2) ?? "") as IList;
                     string uri = uris != null && uris.Count > 0 ? uris[0] as string : null;
                     if (uri != null && uri.StartsWith("file://", StringComparison.Ordinal)) f.Cwd = Uri.UnescapeDataString(uri.Substring(7));

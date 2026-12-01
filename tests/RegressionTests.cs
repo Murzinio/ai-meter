@@ -721,6 +721,15 @@ namespace AIMeter
             var idle = sessions[1];
             Assert(idle.Title == "Review the README" && idle.Status == "idle" && idle.Model == null, "The idle conversation was misread.");
             Assert(Math.Abs((DateTime.Now - busy.Updated).TotalMinutes - 1) < 0.1, "The last change was not read as UTC.");
+            // agy runs only on the Google AI plan: its sessions move to the Antigravity card when it is shown.
+            Assert(sessions.All(x => x.Provider == "google-antigravity"), "An Antigravity CLI session does not name its service.");
+            var local = new ProviderState { Id = "local", Sessions = sessions.ToList() };
+            var antigravity = new ProviderState { Id = "antigravity" };
+            var snap = new Snapshot();
+            snap.Providers.Add(local);
+            snap.Providers.Add(antigravity);
+            Collector.PlaceAgentSessions(snap);
+            Assert(antigravity.Sessions.Count == 2 && antigravity.Running && local.Sessions.Count == 0, "Antigravity CLI sessions stayed off the Antigravity card.");
             Assert(CodingAgents.ProtoText(new byte[] { 0x52, 0x09, 0x0a, 0x01 }, 10, 1) == null, "A truncated message gave a value.");
         }
 
