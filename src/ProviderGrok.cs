@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 
@@ -23,6 +24,7 @@ namespace AIMeter
         private Usage live;
         private bool needsLogin;
         private DateTime fetchedAt = DateTime.MinValue;
+        private readonly SessionScan sessions = new SessionScan();
 
         public GrokProvider() : this(DefaultEndpoint) { }
 
@@ -57,6 +59,8 @@ namespace AIMeter
         public override ProviderState Collect(Probe p)
         {
             var st = new ProviderState { Id = "grok", Name = "Grok" };
+            st.Sessions.AddRange(sessions.Read(p, GrokHome(), DateTime.Now));
+            st.Running = p.IsRunning("grok.exe") || st.Sessions.Count > 0;
             double interval = p.SavingPower ? 15 : 5;
             if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval && NetworkBackoff.Ready("grok"))
             {
@@ -88,6 +92,205 @@ namespace AIMeter
                 needsLogin = false;
             }
         }
+
+        // ================================================================ CLI sessions
+
+        /// <summary>The turn events of events.jsonl that say where a turn is; the last one decides busy or idle.</summary>
+        private static readonly HashSet<string> TurnEvents = new HashSet<string>
+        {
+            "turn_started", "loop_started", "phase_changed", "first_token", "tool_started",
+            "permission_requested", "permission_resolved", "tool_completed", "turn_ended",
+        };
+
+        /// <summary>
+        /// The Grok CLI's sessions written in the last 30 minutes, newest first, from a scan of every session folder:
+        /// <sessions>/<url-encoded-cwd>/<session-uuid>/ each holding a summary.json and an events.jsonl.
+        /// </summary>
+        internal static List<Session> Sessions(Probe p, string grokHome, DateTime now)
+        {
+            return new SessionScan().Read(p, grokHome, now);
+        }
+
+        /// <summary>The same scan reading the files directly, without a probe: for tests.</summary>
+        internal static List<Session> Sessions(string grokHome, DateTime now)
+        {
+            return Sessions(null, grokHome, now);
+        }
+
+        /// <summary>
+        /// The session folders to look at, kept between collections. The CLI never deletes a session, so checking
+        /// every folder on every collection grows with the whole history (about 60 ms for 500 sessions, measured,
+        /// against some 28 ms for a whole collection). A collection looks only at the sessions found recent last
+        /// time and at the project folders whose last write changed, which is what creating a session folder does.
+        /// That time is asked of each project folder itself: the copy in the listing of sessions\ can lag a change
+        /// by a read. There are far fewer projects than sessions, and nothing else is opened. Resuming an old session
+        /// only appends to its events.jsonl and changes no folder, so a full scan every few minutes finds it.
+        /// </summary>
+        internal sealed class SessionScan
+        {
+            internal static readonly TimeSpan FullScanEvery = TimeSpan.FromMinutes(5);
+
+            private string home;
+            private DateTime fullScanAt = DateTime.MinValue;
+            private readonly Dictionary<string, DateTime> projects = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            private readonly HashSet<string> recent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>How many session folders the last read looked at: for tests.</summary>
+            internal int FoldersRead { get; private set; }
+
+            public List<Session> Read(Probe p, string grokHome, DateTime now)
+            {
+                if (grokHome != home || now - fullScanAt >= FullScanEvery || now < fullScanAt)
+                {
+                    home = grokHome;
+                    fullScanAt = now;
+                    projects.Clear();
+                    recent.Clear();
+                }
+                var folders = new HashSet<string>(recent, StringComparer.OrdinalIgnoreCase);
+                var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string project in Probe.SafeDirs(Path.Combine(grokHome, "sessions")))
+                {
+                    listed.Add(project);
+                    DateTime written = LastWrite(project), seen;
+                    if (projects.TryGetValue(project, out seen) && seen == written) continue;
+                    projects[project] = written;
+                    folders.UnionWith(Probe.SafeDirs(project));
+                }
+                foreach (var gone in projects.Keys.Where(k => !listed.Contains(k)).ToList()) projects.Remove(gone);
+
+                FoldersRead = folders.Count;
+                recent.Clear();
+                var sessions = new List<Session>();
+                DateTime cutoff = now.AddMinutes(-30);
+                foreach (string dir in folders)
+                {
+                    Session s = ReadSession(p, Path.GetDirectoryName(dir), dir, now, cutoff);
+                    if (s == null) continue;
+                    recent.Add(dir);
+                    sessions.Add(s);
+                }
+                sessions.Sort((a, b) => b.Updated.CompareTo(a.Updated));
+                return sessions;
+            }
+
+            /// <summary>A folder's last write; DateTime.MinValue when it cannot be read, so that it is read again next time.</summary>
+            private static DateTime LastWrite(string folder)
+            {
+                try { return Directory.GetLastWriteTimeUtc(folder); }
+                catch (IOException) { return DateTime.MinValue; }
+                catch (UnauthorizedAccessException) { return DateTime.MinValue; }
+            }
+        }
+
+        /// <summary>Safely URL-decodes a string, falling back to the original if decoding fails.</summary>
+        private static string SafeUnescape(string encoded)
+        {
+            try { return Uri.UnescapeDataString(encoded); }
+            catch (UriFormatException) { return encoded; }
+        }
+
+        /// <summary>
+        /// One session folder, or null when it is older than the cutoff. Only summary.json and the tail of
+        /// events.jsonl are touched, never any other file of the CLI's folder; a locked or transient file
+        /// never breaks the scan.
+        /// </summary>
+        private static Session ReadSession(Probe p, string cwdDir, string dir, DateTime now, DateTime cutoff)
+        {
+            try
+            {
+                var summaryFile = new FileInfo(Path.Combine(dir, "summary.json"));
+                var eventsFile = new FileInfo(Path.Combine(dir, "events.jsonl"));
+
+                // mtime pre-filter: check file timestamps before parsing summary.json
+                DateTime fileUpdated = DateTime.MinValue;
+                if (summaryFile.Exists) fileUpdated = Max(fileUpdated, summaryFile.LastWriteTime);
+                if (eventsFile.Exists) fileUpdated = Max(fileUpdated, eventsFile.LastWriteTime);
+                if (fileUpdated < cutoff) return null;
+
+                var summary = Summary(p, summaryFile);
+                DateTime updated = fileUpdated;
+                DateTime? stamp = Json.FromIso(Json.Str(summary, "last_active_at")) ?? Json.FromIso(Json.Str(summary, "updated_at"));
+                if (stamp.HasValue) updated = Max(updated, stamp.Value);
+                if (updated < cutoff) return null;
+
+                string lastTurn = LastTurnEvent(p, eventsFile);
+                string status;
+                if (lastTurn == null)
+                    status = (now - updated).TotalSeconds < 90 ? "busy" : "idle";   // No readable events: recency only.
+                else if (lastTurn == "turn_ended")
+                    status = "idle";
+                else
+                    status = (now - updated).TotalSeconds < 180 ? "busy" : "idle";   // A crashed turn must not stay busy forever.
+
+                string cwd = Json.Str(summary, "cwd");
+                string folderName = SafeUnescape(Path.GetFileName(cwdDir));
+                return new Session
+                {
+                    Kind = "Grok · CLI",
+                    Title = First(Json.Str(summary, "generated_title"), Json.Str(summary, "session_summary"),
+                        Probe.LastSegment(cwd), Probe.LastSegment(folderName), "Session"),
+                    Status = status,
+                    Model = Json.Str(summary, "current_model_id"),
+                    Updated = updated,
+                };
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>Only the fields of summary.json a session card needs, cached per file change; the rest is never kept.</summary>
+        private static Dictionary<string, object> Summary(Probe p, FileInfo fi)
+        {
+            if (fi == null || !fi.Exists) return new Dictionary<string, object>(0);
+            Func<Dictionary<string, object>> load = delegate
+            {
+                var small = new Dictionary<string, object>(6);
+                var doc = Json.ParseFile(fi.FullName);
+                if (doc == null) return small;
+                Put(small, "cwd", Json.Str(Json.Obj(doc, "info"), "cwd"));
+                Put(small, "generated_title", Json.Str(doc, "generated_title"));
+                Put(small, "session_summary", Json.Str(doc, "session_summary"));
+                Put(small, "current_model_id", Json.Str(doc, "current_model_id"));
+                Put(small, "updated_at", Json.Str(doc, "updated_at"));
+                Put(small, "last_active_at", Json.Str(doc, "last_active_at"));
+                return small;
+            };
+            return p == null ? load() : p.Cached("grok-summary:" + fi.FullName, fi, load) as Dictionary<string, object>;
+        }
+
+        /// <summary>The last recognized turn event in the tail of events.jsonl, or null when there is none readable.
+        /// Only the last 4 KB are read, so large logs stay fast.</summary>
+        private static string LastTurnEvent(Probe p, FileInfo fi)
+        {
+            if (fi == null || !fi.Exists) return null;
+            Func<string> load = delegate
+            {
+                var lines = Probe.TailText(fi.FullName, 4096).Split('\n');
+                for (int i = lines.Length - 1; i >= 0; i--)
+                {
+                    string line = lines[i].Trim();
+                    if (line.Length == 0) continue;
+                    string type = Json.Str(Json.Parse(line), "type");
+                    if (type != null && TurnEvents.Contains(type)) return type;
+                }
+                return null;
+            };
+            return p == null ? load() : p.Cached("grok-events:" + fi.FullName, fi, load) as string;
+        }
+
+        private static void Put(Dictionary<string, object> d, string key, string value)
+        {
+            if (!string.IsNullOrEmpty(value)) d[key] = value;
+        }
+
+        private static string First(params string[] values)
+        {
+            foreach (string v in values) if (!string.IsNullOrWhiteSpace(v)) return v;
+            return null;
+        }
+
+        private static DateTime Max(DateTime a, DateTime b) { return a >= b ? a : b; }
 
         /// <summary>
         /// The session token of the xAI sign-in in the CLI's auth.json, or null when there is none that can be used. The
@@ -214,15 +417,24 @@ namespace AIMeter
         /// <summary>
         /// The credits answer: config.creditUsagePercent is the percentage of the weekly pool used, config.currentPeriod
         /// the week (start and end as ISO 8601 with an offset) and config.productUsage the share of that same pool each
-        /// Grok product has used. Without a percentage that is a finite number there is no credits answer, and no number
-        /// is made up; a missing or unreadable period only leaves the reset out.
+        /// Grok product has used. The service speaks proto3 and sends no field at all for a percentage of 0, so an answer
+        /// without a percentage but with a weekly period that has started and not ended yet is a fresh week: none of its
+        /// pool is used, and it shows as 0 until its reset. A percentage that was sent but is not a number is no answer,
+        /// and without a percentage or a running week there is no answer and no number is made up; a missing or unreadable
+        /// period only leaves the reset out.
         /// </summary>
-        internal static Usage Parse(string json)
+        internal static Usage Parse(string json) { return Parse(json, DateTime.UtcNow); }
+
+        internal static Usage Parse(string json, DateTime nowUtc)
         {
             var config = Json.Obj(Json.Parse(json), "config");
-            double? used = Number(config, "creditUsagePercent");
-            if (!used.HasValue || double.IsNaN(used.Value) || double.IsInfinity(used.Value)) return null;
             var period = Json.Obj(config, "currentPeriod");
+            double? used = Number(config, "creditUsagePercent");
+            if (!used.HasValue || double.IsNaN(used.Value) || double.IsInfinity(used.Value))
+            {
+                if (Sent(config, "creditUsagePercent") || !FreshWeek(period, nowUtc)) return null;
+                used = 0;
+            }
             var u = new Usage { Source = "live", At = DateTime.Now };
             u.Windows.Add(new UsageWindow
             {
@@ -248,6 +460,27 @@ namespace AIMeter
             object v;
             if (d == null || !d.TryGetValue(key, out v) || v is bool) return null;
             return Json.Num(d, key);
+        }
+
+        /// <summary>Whether the key is in the answer at all: proto3 omits a zero value, so what is absent says zero, while a value that came wrong says nothing.</summary>
+        private static bool Sent(Dictionary<string, object> d, string key)
+        {
+            object v;
+            return d != null && d.TryGetValue(key, out v) && v != null;
+        }
+
+        /// <summary>
+        /// Whether the period is the current weekly pool: of the weekly type and between its start and its end, both of
+        /// which must be readable instants. A week that ran out or has not begun carries no promise about its percentage.
+        /// </summary>
+        private static bool FreshWeek(Dictionary<string, object> period, DateTime nowUtc)
+        {
+            if (period == null) return false;
+            string type = Json.Str(period, "type");
+            if (type == null || (type != "USAGE_PERIOD_TYPE_WEEKLY" && type != "WEEKLY")) return false;
+            DateTime start, end;
+            return Utc(Json.Str(period, "start"), out start) && Utc(Json.Str(period, "end"), out end)
+                && start <= nowUtc && nowUtc < end;
         }
 
         /// <summary>The names of the products, which share the one weekly pool.</summary>

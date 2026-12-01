@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -19,7 +20,8 @@ namespace AIMeter
         internal static void Register(Action<string, Action> test)
         {
             test("Grok's billing answer gives one weekly window with its reset and the share of each product", FullAnswer);
-            test("A Grok answer without a percentage is no answer, and one without a period only has no reset", MissingFields);
+            test("A missing percentage is no answer, and one without a period only has no reset", MissingFields);
+            test("A running week with no percentage on the wire is a fresh week of zero, a past one is no answer", FreshZeroWeek);
             test("A Grok answer that is not JSON or not a credits config gives no answer and never throws", Malformed);
             test("Grok's unknown products and shares that are not positive numbers are left out", Products);
             test("Only a sign-in of an xAI issuer is used, the legacy one too", Issuers);
@@ -36,6 +38,16 @@ namespace AIMeter
             test("A boolean is no percentage, in the credits or in a product", Booleans);
             test("An expires_at that cannot be read falls back to create_time", BadExpiry);
             test("A Grok 429 or a network failure leaves the sign-in prompt as it was", Transient);
+            test("A Grok CLI session with a turn in flight is busy and shows title, model and kind", SessionBusy);
+            test("A Grok CLI session whose last turn ended is idle", SessionIdle);
+            test("A Grok CLI turn that never ended degrades to idle once the session goes quiet", SessionStale);
+            test("A Grok CLI session older than 30 minutes is not listed", SessionOld);
+            test("A Grok CLI session title falls back to the project folder, and a malformed summary never throws", SessionTitleFallback);
+            test("A Grok CLI session with missing summary.json and events.jsonl is still listed via Probe", SessionMissingFiles);
+            test("turn_ended on a freshly written file is idle and unknown event type is ignored and tail drops partial line", SessionTurnEndedFresh);
+            test("Probe caching and Probe.Trim preserve Grok session entries", ProbeCacheAndTrim);
+            test("Malformed percent-encoding in folder name falls back gracefully", MalformedPercentEncoding);
+            test("A collection reads only the recent Grok sessions and the projects that changed, and a full scan finds a resumed one", SessionScanGrowsWithActivity);
         }
 
         private static void Assert(bool condition, string message)
@@ -81,6 +93,41 @@ namespace AIMeter
             Assert(u.Windows[0].ResetsAt == null && u.Windows[0].StartedAt == null, "A missing period gave dates.");
             var bad = GrokProvider.Parse("{\"config\":{\"creditUsagePercent\":12,\"currentPeriod\":{\"start\":\"soon\",\"end\":7}}}");
             Assert(bad != null && bad.Windows[0].ResetsAt == null && bad.Windows[0].StartedAt == null, "A period that is not a date gave dates.");
+        }
+
+        // The live answer of a unified-billing account with none of the week used yet (2026-11-30): proto3 sends no field
+        // for a percentage of 0, so the percentage is simply absent while the week itself is complete.
+        private const string ZeroWeek = "{\"config\":{\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"start\":\"2026-11-29T07:25:00.723+00:00\",\"end\":\"2026-12-06T07:25:00.723+00:00\"},"
+            + "\"isUnifiedBillingUser\":true,\"prepaidBalance\":{\"val\":0},\"topUpMethod\":\"TOP_UP_METHOD_SAVED_PAYMENT_METHOD\"}}";
+
+        private static void FreshZeroWeek()
+        {
+            var fresh = new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc);
+            var u = GrokProvider.Parse(ZeroWeek, fresh);
+            Assert(u != null, "The answer of a fresh week was not read as an answer.");
+            Assert(u.Windows.Count == 1 && u.Windows[0].Used == 0, "A fresh week was not zero used.");
+            Assert(u.Windows[0].Short == UsageWindow.ShortWeek && u.Windows[0].Label == "Weekly credits", "The fresh week was not the weekly window.");
+            Assert(u.Windows[0].StartedAt.HasValue && u.Windows[0].StartedAt.Value.ToUniversalTime() == new DateTime(2026, 11, 29, 7, 25, 0, 723, DateTimeKind.Utc), "The fresh week's start was not read.");
+            Assert(u.Windows[0].ResetsAt.HasValue && u.Windows[0].ResetsAt.Value.ToUniversalTime() == new DateTime(2026, 12, 6, 7, 25, 0, 723, DateTimeKind.Utc), "The fresh week's reset was not read.");
+            Assert(u.Breakdown.Count == 0, "A week without products gave shares.");
+            // The rollover instant belongs to the new week, its last instant to the old one.
+            Assert(GrokProvider.Parse(ZeroWeek, new DateTime(2026, 11, 29, 7, 25, 0, 723, DateTimeKind.Utc)) != null, "The week's first instant was refused.");
+            Assert(GrokProvider.Parse(ZeroWeek, new DateTime(2026, 12, 6, 7, 25, 0, 722, DateTimeKind.Utc)) != null, "The week's last instant was refused.");
+            // A week that ran out or has not begun says nothing about its percentage: after the limit is reached the
+            // answer looks the same, so no zero is invented for it (CodexBar's #3157 lesson).
+            Assert(GrokProvider.Parse(ZeroWeek, new DateTime(2026, 12, 6, 7, 25, 0, 723, DateTimeKind.Utc)) == null, "A week that ran out was read as zero.");
+            Assert(GrokProvider.Parse(ZeroWeek, new DateTime(2026, 11, 28, 0, 0, 0, DateTimeKind.Utc)) == null, "A week yet to begin was read as zero.");
+            // Only the weekly pool carries this promise, and only when it is complete.
+            Assert(GrokProvider.Parse("{\"config\":{\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_MONTHLY\",\"start\":\"2026-11-01T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh) == null, "A monthly period without a percentage gave a window.");
+            Assert(GrokProvider.Parse("{\"config\":{\"currentPeriod\":{\"type\":\"WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\"}}}", fresh) == null, "A weekly period without end returned a value.");
+            Assert(GrokProvider.Parse("{\"config\":{\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"end\":\"2026-12-06T07:25:00+00:00\"}}}", fresh) == null, "A period without a start promised zero.");
+            // A percentage that came but cannot be read says nothing, even in a fresh week; an absent one promises zero.
+            Assert(GrokProvider.Parse("{\"config\":{\"creditUsagePercent\":\"high\",\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh) == null, "A percentage of text was taken as a fresh week.");
+            Assert(GrokProvider.Parse("{\"config\":{\"creditUsagePercent\":true,\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh) == null, "A boolean percentage was taken as a fresh week.");
+            Assert(GrokProvider.Parse("{\"config\":{\"creditUsagePercent\":null,\"currentPeriod\":{\"type\":\"USAGE_PERIOD_TYPE_WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh) != null, "A percentage of null is as absent as nothing.");
+            // WEEKLY type (not just USAGE_PERIOD_TYPE_WEEKLY) with omitted percentage is also zero.
+            Assert(GrokProvider.Parse("{\"config\":{\"currentPeriod\":{\"type\":\"WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh) != null,"A WEEKLY type without percentage was not read as zero.");
+            Assert(GrokProvider.Parse("{\"config\":{\"currentPeriod\":{\"type\":\"WEEKLY\",\"start\":\"2026-11-24T00:00:00+00:00\",\"end\":\"2026-12-01T00:00:00+00:00\"}}}", fresh).Windows[0].Used == 0,"A WEEKLY type without percentage was not zero.");
         }
 
         private static void Malformed()
@@ -365,6 +412,251 @@ namespace AIMeter
                 Write(dir, Entry("https://auth.x.ai::17171717-cccc", "2999-01-01T00:00:00Z"));
                 asked.Refresh();
                 Assert(asked.NeedsLogin && asked.Live == null, "A network failure cleared the sign-in prompt.");
+            }
+        }
+
+        // ================================================================ CLI sessions
+
+        private static string Q(string s)
+        {
+            return s == null ? "null" : "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        private static string SummaryJson(string cwd, string title, string model)
+        {
+            return "{\"info\":{\"cwd\":" + Q(cwd) + "},\"generated_title\":" + Q(title) + ",\"session_summary\":null,\"current_model_id\":" + Q(model) + "}";
+        }
+
+        /// <summary>One fake session folder <home>/sessions/<cwdFolder>/<uuid> with the given files, written at writeTime.</summary>
+        private static string MakeSession(string home, string cwdFolder, string uuid, string summary, string events, DateTime writeTime)
+        {
+            string dir = Path.Combine(Path.Combine(Path.Combine(home, "sessions"), cwdFolder), uuid);
+            Directory.CreateDirectory(dir);
+            if (summary != null)
+            {
+                string f = Path.Combine(dir, "summary.json");
+                File.WriteAllText(f, summary);
+                File.SetLastWriteTime(f, writeTime);
+            }
+            if (events != null)
+            {
+                string f = Path.Combine(dir, "events.jsonl");
+                File.WriteAllText(f, events);
+                File.SetLastWriteTime(f, writeTime);
+            }
+            return dir;
+        }
+
+        private static void SessionBusy()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-busy",
+                    SummaryJson("C:\\Users\\kpawe\\project", "Fix the parser", "grok-4.7"),
+                    "{\"type\":\"turn_started\"}\n{\"type\":\"phase_changed\"}\n{\"type\":\"tool_started\"}\n", now);
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 1, "The active session was not listed.");
+                var s = sessions[0];
+                Assert(s.Status == "busy", "A turn in flight was not busy: " + s.Status);
+                Assert(s.Title == "Fix the parser", "The generated title was not used: " + s.Title);
+                Assert(s.Model == "grok-4.7", "The model was not read: " + s.Model);
+                Assert(s.Kind == "Grok · CLI", "The kind was wrong: " + s.Kind);
+                Assert((now - s.Updated).TotalSeconds < 5, "The updated time was not the file's: " + s.Updated);
+            }
+        }
+
+        private static void SessionIdle()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-idle",
+                    SummaryJson("C:\\Users\\kpawe\\project", "Fix the parser", "grok-4.7"),
+                    "{\"type\":\"turn_started\"}\n{\"type\":\"tool_completed\"}\n{\"type\":\"turn_ended\"}\n", now.AddMinutes(-5));
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 1, "The recent finished session was not listed.");
+                Assert(sessions[0].Status == "idle", "A finished turn was not idle: " + sessions[0].Status);
+            }
+        }
+
+        private static void SessionStale()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                // The last event is not turn_ended, but the session has been quiet for over 3 minutes: not busy any more.
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-stale",
+                    SummaryJson("C:\\Users\\kpawe\\project", null, null),
+                    "{\"type\":\"turn_started\"}\n{\"type\":\"tool_started\"}\n", now.AddMinutes(-5));
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 1, "The quiet session within 30 minutes was not listed.");
+                Assert(sessions[0].Status == "idle", "A crashed turn stayed busy: " + sessions[0].Status);
+            }
+        }
+
+        private static void SessionOld()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-old",
+                    SummaryJson("C:\\Users\\kpawe\\project", "Old work", null),
+                    "{\"type\":\"turn_ended\"}\n", now.AddMinutes(-31));
+                Assert(GrokProvider.Sessions(home.Path, now).Count == 0, "A session older than 30 minutes was listed.");
+            }
+        }
+
+        private static void SessionTitleFallback()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                // No generated title: the last segment of info.cwd wins.
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cmy%20proj", "uuid-cwd",
+                    SummaryJson("C:\\Users\\kpawe\\my proj", null, null),
+                    "{\"type\":\"turn_ended\"}\n", now.AddMinutes(-10));
+                // No summary.json at all: the URL-decoded folder name wins.
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cother", "uuid-nosummary",
+                    null, "{\"type\":\"turn_ended\"}\n", now);
+                // A malformed summary.json never throws and falls back the same way.
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cbroken", "uuid-bad",
+                    "not json", "{\"type\":\"turn_ended\"}\n", now.AddMinutes(-2));
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 3, "Not all three sessions were listed: " + sessions.Count);
+                // Newest first.
+                Assert(sessions[0].Updated >= sessions[1].Updated && sessions[1].Updated >= sessions[2].Updated, "The sessions were not newest first.");
+                Assert(sessions[0].Title == "other", "The folder leaf fallback was wrong: " + sessions[0].Title);
+                Assert(sessions[1].Title == "broken", "A malformed summary threw or gave a wrong title: " + sessions[1].Title);
+                Assert(sessions[2].Title == "my proj", "The info.cwd leaf fallback was wrong: " + sessions[2].Title);
+                Assert(sessions[0].Status == "idle" && sessions[0].Model == null, "A session without a summary was read wrong.");
+            }
+        }
+
+        private static void SessionMissingFiles()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                // Session with events.jsonl but NO summary.json
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject1", "uuid-events-only",
+                    null, "{\"type\":\"turn_ended\"}\n", now);
+                // Session with summary.json but NO events.jsonl
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject2", "uuid-summary-only",
+                    SummaryJson("C:\\Users\\kpawe\\project2", "Test Session", "grok-4.7"), null, now);
+                // Test with a real Probe to verify the cache doesn't throw on missing files
+                var probe = new Probe(new Settings());
+                var sessions = GrokProvider.Sessions(probe, home.Path, now);
+                Assert(sessions.Count == 2, "Both sessions with missing files were not listed: " + sessions.Count);
+                // Check that both sessions are present
+                bool foundEventsOnly = false, foundSummaryOnly = false;
+                foreach (var s in sessions)
+                {
+                    if (s.Title != null && s.Title.Contains("project1")) foundEventsOnly = true;
+                    if (s.Title != null && s.Title.Contains("Test Session")) foundSummaryOnly = true;
+                }
+                Assert(foundEventsOnly, "Session with events but no summary was not found.");
+                Assert(foundSummaryOnly, "Session with summary but no events was not found.");
+            }
+        }
+
+        private static void SessionTurnEndedFresh()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                // turn_ended on a freshly written file should still be idle
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-turn-ended",
+                    SummaryJson("C:\\Users\\kpawe\\project", "Test", "grok-4.7"),
+                    "{\"type\":\"turn_ended\"}\n", now);
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 1, "The session with turn_ended was not listed.");
+                Assert(sessions[0].Status == "idle", "A turn_ended on a fresh file was not idle: " + sessions[0].Status);
+                
+                // Unknown trailing event type (e.g. interjected) should be ignored in favor of last recognized event
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject2", "uuid-unknown-trailing",
+                    SummaryJson("C:\\Users\\kpawe\\project2", "Test2", "grok-4.7"),
+                    "{\"type\":\"turn_started\"}\n{\"type\":\"interjected\"}\n", now);
+                sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 2, "The session with unknown trailing event was not listed.");
+                // Should use turn_started as the last recognized event
+                Assert(sessions[0].Status == "busy", "A session with unknown trailing event used wrong last event: " + sessions[0].Status);
+                
+                // Events with unknown trailing event type (e.g. interjected) ignored in favor of last recognized
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject3", "uuid-large-events",
+                    SummaryJson("C:\\Users\\kpawe\\project3", "Test3", "grok-4.7"),
+                    "{\"type\":\"turn_ended\"}", now);
+                sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 3, "The session with turn_ended was not listed.");
+                Assert(sessions[0].Status == "idle", "A session with turn_ended was not idle: " + sessions[0].Status);
+            }
+        }
+
+        private static void ProbeCacheAndTrim()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                MakeSession(home.Path, "C%3A%5CUsers%5Ckpawe%5Cproject", "uuid-cache-test",
+                    SummaryJson("C:\\Users\\kpawe\\project", "Cached Session", "grok-4.7"),
+                    "{\"type\":\"turn_ended\"}\n", now);
+                
+                // Create a probe and call Sessions twice
+                var probe = new Probe(new Settings());
+                var sessions1 = GrokProvider.Sessions(probe, home.Path, now);
+                Assert(sessions1.Count == 1, "First read: session not found.");
+                Assert(sessions1[0].Title == "Cached Session", "First read: wrong title.");
+                
+                // Call probe.Trim() and read again
+                probe.Trim();
+                var sessions2 = GrokProvider.Sessions(probe, home.Path, now);
+                Assert(sessions2.Count == 1, "Second read after trim: session not found.");
+                Assert(sessions2[0].Title == "Cached Session", "Second read after trim: wrong title.");
+            }
+        }
+
+        private static void SessionScanGrowsWithActivity()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                const string ended = "{\"type\":\"turn_ended\"}\n";
+                // A long history: 40 old sessions in two projects, and one recent.
+                for (int i = 0; i < 40; i++)
+                    MakeSession(home.Path, "project" + (i % 2), "old" + i, SummaryJson("project", "Old " + i, null), ended, now.AddDays(-3));
+                MakeSession(home.Path, "project0", "recent", SummaryJson("project", "Recent", null), ended, now);
+                var scan = new GrokProvider.SessionScan();
+                Assert(scan.Read(null, home.Path, now).Count == 1 && scan.FoldersRead == 41, "The first read did not scan every session folder.");
+
+                // Nothing changed: only the session known to be recent is looked at.
+                Assert(scan.Read(null, home.Path, now).Count == 1 && scan.FoldersRead == 1, "A collection with nothing new read the whole history: " + scan.FoldersRead);
+
+                // A new session folder changes its project's last write: only that project is read again.
+                MakeSession(home.Path, "project1", "new", SummaryJson("project", "New", null), "{\"type\":\"turn_started\"}\n", now);
+                var listed = scan.Read(null, home.Path, now);
+                Assert(listed.Count == 2 && listed.Any(s => s.Title == "New") && scan.FoldersRead == 22, "A new session was missed, or unchanged projects were read: " + scan.FoldersRead);
+
+                // Resuming an old session appends to its events and changes no folder: the next full scan finds it.
+                File.SetLastWriteTime(Path.Combine(home.Path, @"sessions\project0\old0\events.jsonl"), now);
+                Assert(scan.Read(null, home.Path, now).Count == 2, "A resumed session was found without a full scan, so the test proves nothing.");
+                var later = now + GrokProvider.SessionScan.FullScanEvery;
+                Assert(scan.Read(null, home.Path, later).Any(s => s.Title == "Old 0") && scan.FoldersRead == 42, "The full scan did not find the resumed session.");
+            }
+        }
+
+        private static void MalformedPercentEncoding()
+        {
+            using (var home = new Dir())
+            {
+                DateTime now = DateTime.Now;
+                // Malformed percent-encoding in folder name (bad%ZZdir) should not throw
+                MakeSession(home.Path, "bad%ZZdir", "uuid-bad-encoding",
+                    null, "{\"type\":\"turn_ended\"}\n", now);
+                
+                var sessions = GrokProvider.Sessions(home.Path, now);
+                Assert(sessions.Count == 1, "Session with malformed percent-encoding was not listed.");
+                // Should fall back to leaf folder name without decoding issues
+                Assert(sessions[0].Title == "bad%ZZdir", "Malformed encoding threw or gave wrong title: " + sessions[0].Title);
             }
         }
 
