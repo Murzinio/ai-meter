@@ -283,7 +283,7 @@ jobs:
           name: AIMeter-msix
 
       - name: Set up the Microsoft Store Developer CLI
-        uses: microsoft/microsoft-store-apppublisher@v1.1
+        uses: microsoft/microsoft-store-apppublisher@v1.4
 
       # Uploads the package to a new submission based on the last published one and commits it for certification.
       - name: Submit the package to Partner Center
