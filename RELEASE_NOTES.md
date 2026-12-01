@@ -1,3 +1,28 @@
+## What changed in 0.14.0
+
+Modal joins the services, Grok and Antigravity show their CLI sessions on their own cards, and the PC's memory is one bar, with WSL as part of it.
+
+![The local models card: video memory, then the PC's physical memory as one bar split into Windows system and apps, the models, WSL and what is available, with WSL's line beneath it; a mixture-of-experts model with its own bar, and ComfyUI](https://raw.githubusercontent.com/dichiara19/ai-meter/v0.14.0/docs/media/local-models-dark.png)
+
+### New service
+- **Modal**: the metered spend of your Modal workspace this month, read by running the installed Modal CLI with its own sign-in; AI Meter makes no request to Modal. With a monthly budget for Modal in Settings, a bar with a forecast and notifications at 80% and 95%; without one, the month's amount. The tooltip breaks the amount down by resource and lists credits and adjustments. Read every 30 minutes, hourly on battery, since each reading starts the Python CLI. Off by default. By [@Murzinio](https://github.com/Murzinio) (#130).
+
+### Sessions on the right card
+- **Grok CLI sessions** active in the last 30 minutes appear on the Grok card, with their title, model and whether a turn is in progress. Only each session's summary and the end of its event log are read, never the conversation. By [@Murzinio](https://github.com/Murzinio) (#132).
+- **Antigravity CLI sessions**, on Windows and in WSL, appear on the Antigravity card. Until now they stayed under the local models (#134).
+
+### Grok
+- **A fresh week reads as unused.** At the start of a weekly credit window the Grok card stayed empty until some credit was spent: the service sends no percentage when it is 0. It now shows the whole week left. By [@Murzinio](https://github.com/Murzinio) (#132).
+
+### Local models
+- **One bar for the PC's physical memory.** The card drew two bars for one memory, the PC's and the WSL virtual machine's, and an outline of the room up to WSL's ceiling that looked like memory set aside. The PC's bar now shows Windows system and apps, the models, WSL and what is available. Beneath it, a line in WSL's colour says how much physical memory WSL holds and what Linux sees as available inside it, which counts reusable cache and the room up to its limit; the tooltip explains the difference (#131).
+
+### Microsoft Store version
+- **Updates on request.** The Store version asked the Store once a day, in the background, whether an update was waiting; on a Store install that left the update paused in the Store's download queue. **Settings → About** now has *Check for updates* and, when one is available, *Update*, which has the Store download and install it. After an update, Windows starts AI Meter again (#129).
+
+### Thanks
+- [@Murzinio](https://github.com/Murzinio) wrote the Modal service (#130) and the Grok fresh-week fix and CLI sessions (#132), and checked both against real accounts.
+
 ## What changed in 0.13.1
 
 - **Plainer texts, in all six languages.** Descriptions in Settings, on the welcome screen, in the history and in the notifications now say what a setting does in one short line, as the settings of Windows do. What leaves the PC is described in the privacy policy, which **Settings → About** opens with its own *Privacy policy* button.
