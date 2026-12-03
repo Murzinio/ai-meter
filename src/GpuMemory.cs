@@ -14,7 +14,7 @@ namespace AIMeter
     /// </summary>
     internal static class GpuMemory
     {
-        private static IntPtr query, counter, sharedCounter;
+        private static IntPtr query, counter, sharedCounter, adapterCounter;
         private static DateTime readAt = DateTime.MinValue;
         private static Dictionary<uint, long> byPid = new Dictionary<uint, long>();
         private static Dictionary<uint, long> sharedByPid = new Dictionary<uint, long>();
@@ -71,12 +71,18 @@ namespace AIMeter
                     if (PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out counter) != 0) return;
                     // Without this counter only the shared figures are missing.
                     if (PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Shared Usage", IntPtr.Zero, out sharedCounter) != 0) sharedCounter = IntPtr.Zero;
+                    // Without this counter the card usage falls back to the sum of the processes.
+                    if (PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out adapterCounter) != 0) adapterCounter = IntPtr.Zero;
                 }
                 if (PdhCollectQueryData(query) != 0) return;
                 map = ReadByProcess(counter);
                 sharedByPid = sharedCounter == IntPtr.Zero ? new Dictionary<uint, long>() : ReadByProcess(sharedCounter);
-                // Card usage: the sum of the processes (overestimates memory shared between processes).
-                if (map.Count > 0) used = Math.Min(map.Values.Sum(), Total > 0 ? Total : long.MaxValue);
+                // Card usage from the adapter counter, as Task Manager shows it. The sum of the processes counts memory
+                // shared between processes once per process (the desktop window manager alone can report most of the
+                // card), so it is only the fallback.
+                long card = adapterCounter == IntPtr.Zero ? -1 : ReadLargestAdapter(adapterCounter);
+                if (card < 0 && map.Count > 0) card = map.Values.Sum();
+                if (card >= 0) used = Math.Min(card, Total > 0 ? Total : long.MaxValue);
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
@@ -110,6 +116,31 @@ namespace AIMeter
             finally { Marshal.FreeHGlobal(buf); }
             return map;
         }
+        /// <summary>
+        /// "GPU Adapter Memory" per card (luid_0x…_phys_0): the busiest card, which is the one with the models; -1 when
+        /// it cannot be read.
+        /// </summary>
+        private static long ReadLargestAdapter(IntPtr handle)
+        {
+            uint size = 0, count;
+            PdhGetRawCounterArray(handle, ref size, out count, IntPtr.Zero);
+            if (size == 0) return -1;
+            IntPtr buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (PdhGetRawCounterArray(handle, ref size, out count, buf) != 0) return -1;
+                int step = Marshal.SizeOf(typeof(RawItem));
+                long best = -1;
+                for (int k = 0; k < count; k++)
+                {
+                    var item = (RawItem)Marshal.PtrToStructure(buf + k * step, typeof(RawItem));
+                    best = Math.Max(best, item.Raw.First);
+                }
+                return best;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+
         /// <summary>From the video driver configuration (the same source as System Information).</summary>
         private static long ReadTotal()
         {
