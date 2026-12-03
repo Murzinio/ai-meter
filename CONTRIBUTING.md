@@ -6,6 +6,7 @@ Thanks for helping! AI Meter is a small, native Windows 11 app, and contribution
 
 - **Report a bug** or **ask for a feature**: open an [issue](https://github.com/dichiara19/ai-meter/issues/new/choose) with the matching form.
 - **Questions, ideas, your setup**: use [Discussions](https://github.com/dichiara19/ai-meter/discussions).
+- **Chat with users and contributors**: join the [Discord server](https://discord.gg/dNwTnw9Q6g). Larger pieces of work have a post in its `#workstreams` forum, but decisions are still recorded on the GitHub issue.
 - **Add a service**: most services are a small JSON file, no code needed. See [docs/PROVIDERS.md](docs/PROVIDERS.md).
 - **Translate**: strings live in [`src/StringsTable.cs`](src/StringsTable.cs) and [`src/StringsHistory.cs`](src/StringsHistory.cs). Improving an existing language or adding a new one are both welcome.
 - **Security issues**: please don't open a public issue, see [SECURITY.md](SECURITY.md).

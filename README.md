@@ -10,6 +10,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078d4)](#install)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-16a34a)](LICENSE)
 [![Languages](https://img.shields.io/badge/languages-6-7c3aed)](#languages)
+[![Discord](https://img.shields.io/badge/Discord-join-5865f2?logo=discord&logoColor=white)](https://discord.gg/dNwTnw9Q6g)
 
 <a href="https://apps.microsoft.com/detail/9PKMRQWBWHDM"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200"></a>
 
@@ -317,7 +318,7 @@ With these off, and without pressing the Pi download button, AI Meter makes no n
 
 ## Contributing
 
-Bug reports, translations, new services and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas go to [Discussions](https://github.com/dichiara19/ai-meter/discussions), security issues to a [private report](SECURITY.md). Everyone is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
+Bug reports, translations, new services and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas go to [Discussions](https://github.com/dichiara19/ai-meter/discussions), security issues to a [private report](SECURITY.md). To chat with other users and contributors, join the [Discord server](https://discord.gg/dNwTnw9Q6g). Everyone is expected to follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Contributors
 
