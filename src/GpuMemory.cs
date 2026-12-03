@@ -130,15 +130,28 @@ namespace AIMeter
             {
                 if (PdhGetRawCounterArray(handle, ref size, out count, buf) != 0) return -1;
                 int step = Marshal.SizeOf(typeof(RawItem));
-                long best = -1;
+                var samples = new List<KeyValuePair<uint, long>>();
                 for (int k = 0; k < count; k++)
                 {
                     var item = (RawItem)Marshal.PtrToStructure(buf + k * step, typeof(RawItem));
-                    best = Math.Max(best, item.Raw.First);
+                    samples.Add(new KeyValuePair<uint, long>(item.Raw.Status, item.Raw.First));
                 }
-                return best;
+                return LargestValid(samples);
             }
             finally { Marshal.FreeHGlobal(buf); }
+        }
+
+        /// <summary>
+        /// The largest of the PDH samples (status, value) whose status says the data is valid; -1 when none is. An
+        /// invalid sample reads as 0 and must not hide the fallback.
+        /// </summary>
+        internal static long LargestValid(IEnumerable<KeyValuePair<uint, long>> samples)
+        {
+            const uint ValidData = 0, NewData = 1;   // PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
+            long best = -1;
+            foreach (var s in samples)
+                if (s.Key == ValidData || s.Key == NewData) best = Math.Max(best, s.Value);
+            return best;
         }
 
         /// <summary>From the video driver configuration (the same source as System Information).</summary>
