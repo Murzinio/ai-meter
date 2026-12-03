@@ -77,7 +77,7 @@ namespace AIMeter
                 if (fresh != null) { live = fresh; livePlan = plan; }
             }
             Tuple<Usage, string> logged = null;
-            foreach (var file in rollouts.Take(4)) { logged = RateLimitsFromLog(p, file); if (logged != null) break; }
+            foreach (var file in rollouts.Take(LogLookback)) { logged = RateLimitsFromLog(p, file); if (logged != null) break; }
 
             if (live != null && (logged == null || live.At >= logged.Item1.At))
             {
@@ -289,19 +289,63 @@ namespace AIMeter
                 Json.Str(Json.Obj(Json.Parse(Probe.LastLineContaining(file.FullName, "\"turn_context\"", 1 << 20) ?? ""), "payload"), "model")) as string;
         }
 
+        /// <summary>
+        /// How many of the newest logs to search for the plan's limits. Threads of a client whose Codex logs only empty
+        /// snapshots (T3 Code's managed sign-in) can be the newest four; each log's answer stays cached until the file
+        /// changes, so only logs being written are read again.
+        /// </summary>
+        private const int LogLookback = 20;
+
+        private const string RateLimitsMarker = "\"rate_limits\"";
+
         private static Tuple<Usage, string> RateLimitsFromLog(Probe p, FileInfo file)
         {
             return p.Cached("rl:" + file.FullName, file, () =>
             {
-                string line = Probe.LastLineContaining(file.FullName, "\"rate_limits\"", 512 << 10)
-                              ?? Probe.LastLineContaining(file.FullName, "\"rate_limits\"", 2 << 20);
-                var d = Json.Parse(line ?? "");
-                var rl = Json.Obj(Json.Obj(d, "payload"), "rate_limits");
-                if (rl == null) return null;
-                var u = new Usage { Source = "cache", At = Json.FromIso(Json.Str(d, "timestamp")) ?? file.LastWriteTime };
-                AddWindows(u, rl, null);
-                return Tuple.Create(u, Json.Str(rl, "plan_type"));
+                // The wider tail only when the recent one holds no snapshot at all, as before: a log full of empty
+                // snapshots must not cost a 2 MB read every time it grows.
+                string tail = Probe.TailText(file.FullName, 512 << 10);
+                if (tail.IndexOf(RateLimitsMarker, StringComparison.Ordinal) < 0) tail = Probe.TailText(file.FullName, 2 << 20);
+                return LatestLoggedLimits(tail, file.LastWriteTime);
             }) as Tuple<Usage, string>;
+        }
+
+        /// <summary>
+        /// The plan's limits from the last line of a log's tail that holds them, searching back past snapshots that do
+        /// not (see LoggedLimits), or null when none does.
+        /// </summary>
+        internal static Tuple<Usage, string> LatestLoggedLimits(string text, DateTime fallbackAt)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            int i = text.LastIndexOf(RateLimitsMarker, StringComparison.Ordinal);
+            while (i >= 0)
+            {
+                int start = text.LastIndexOf('\n', i) + 1;
+                int end = text.IndexOf('\n', i);
+                var read = LoggedLimits(end < 0 ? text.Substring(start) : text.Substring(start, end - start), fallbackAt);
+                if (read != null) return read;
+                i = start > 0 ? text.LastIndexOf(RateLimitsMarker, start - 1, StringComparison.Ordinal) : -1;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The plan's limits and plan type from one logged rate_limits event, or null when it holds none.
+        /// Codex logs a snapshot on every response even when the response carried no limit headers, for example
+        /// through a model provider other than the ChatGPT backend (T3 Code's managed sign-in): primary and secondary
+        /// are then null. Such a snapshot, or one for another limit (a model's own, by limit_id), is not a reading
+        /// of the plan; taking it would hide the live limits behind an empty, newer one.
+        /// </summary>
+        internal static Tuple<Usage, string> LoggedLimits(string line, DateTime fallbackAt)
+        {
+            var d = Json.Parse(line ?? "");
+            var rl = Json.Obj(Json.Obj(d, "payload"), "rate_limits");
+            if (rl == null) return null;
+            string limit = Json.Str(rl, "limit_id");
+            if (limit != null && limit != "codex") return null;
+            var u = new Usage { Source = "cache", At = Json.FromIso(Json.Str(d, "timestamp")) ?? fallbackAt };
+            AddWindows(u, rl, null);
+            return u.Windows.Count > 0 ? Tuple.Create(u, Json.Str(rl, "plan_type")) : null;
         }
 
         private static Dictionary<string, string> ThreadNames(Probe p)

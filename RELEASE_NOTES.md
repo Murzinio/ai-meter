@@ -1,3 +1,12 @@
+## What changed in 0.14.1-beta.1
+
+This is a beta of 0.14.1. It is published as a pre-release: the update notice shows it only if you opt in to betas and release candidates in **Settings → About**. Please report anything that looks wrong.
+
+- **ChatGPT's limits stay in place while T3 Code runs a chat.** With T3 Code's *Connect with ChatGPT* sign-in, Codex logs usage readings without the plan's limits, and AI Meter took the newest of them as the current reading: the taskbar pill showed a dash instead of ChatGPT's percentage. Those readings are now skipped (#136).
+
+### Thanks
+- [@lalibi](https://github.com/lalibi) reported the missing ChatGPT limits with T3 Code (#136).
+
 ## What changed in 0.14.0
 
 Modal joins the services, Grok and Antigravity show their CLI sessions on their own cards, and the PC's memory is one bar, with WSL as part of it.

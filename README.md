@@ -325,6 +325,7 @@ Thank you to everyone who has made AI Meter better.
 
 - [@Murzinio](https://github.com/Murzinio): the Z.ai Coding Plan, xAI, Mistral Vibe, Grok and Modal services, Grok CLI sessions, and the reports behind the Antigravity sign-in fix, the taskbar switch and the desktop widget fix.
 - [@Juris-S](https://github.com/Juris-S): the Gemini quotas for Antigravity.
+- [@lalibi](https://github.com/lalibi): the report behind the ChatGPT limits fix with T3 Code.
 
 ## Support
 
