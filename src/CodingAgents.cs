@@ -68,7 +68,8 @@ namespace AIMeter
                 try { add(Crush(p, pl)); } catch (Exception) { }
                 try { add(Cline(p, pl)); } catch (Exception) { }
                 try { add(Hermes(p, pl)); } catch (Exception) { }
-                try { add(Vibe(p, pl)); } catch (Exception) { }
+                try { add(Vibe(p, pl)); }
+                catch (Exception) { /* Another program's files, possibly mid-write or unreadable: skip Vibe, keep the other agents. */ }
             }
             try
             {
@@ -698,7 +699,7 @@ namespace AIMeter
                         var lockFi = new FileInfo(lockPath);
                         if (lockFi.Exists && lockFi.LastWriteTime > latest) latest = lockFi.LastWriteTime;
                     }
-                    catch (Exception) { }
+                    catch (Exception) { /* The lock can vanish or be unreadable: the session's other file times still count. */ }
 
                     if (latest > updated) updated = latest;
                 }
@@ -803,7 +804,7 @@ namespace AIMeter
                 var parent = Directory.GetParent(pl.Home);
                 if (parent != null && parent.Parent != null) distroRoot = parent.Parent.FullName;
             }
-            catch (Exception) { }
+            catch (Exception) { /* No usable parent folder: fall back to the probe's WSL root below. */ }
             if (distroRoot == null && p != null && !string.IsNullOrEmpty(p.WslRoot))
                 distroRoot = p.WslRoot;
             if (distroRoot == null) return false;
