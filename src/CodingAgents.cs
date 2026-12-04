@@ -9,10 +9,10 @@ using System.Text;
 namespace AIMeter
 {
     /// <summary>
-    /// Sessions of coding CLIs (OpenCode, Pi, Gemini CLI, Antigravity CLI, Qwen Code, Goose, Crush, Cline, Kilo, Hermes): title,
-    /// folder, model in use and context occupied, from their local files on Windows and in WSL (if already running).
-    /// Pi sessions are also read from the folders that running Pi processes name (RunningAgents). Sessions active in
-    /// the last 30 minutes are shown. Read-only.
+    /// Sessions of coding CLIs (OpenCode, Pi, Gemini CLI, Antigravity CLI, Qwen Code, Goose, Crush, Cline, Kilo, Hermes,
+    /// Mistral Vibe): title, folder, model in use and context occupied, from their local files on Windows and in WSL (if
+    /// already running). Pi sessions are also read from the folders that running Pi processes name (RunningAgents).
+    /// Sessions active in the last 30 minutes are shown. Read-only.
     /// </summary>
     internal sealed class CodingAgents
     {
@@ -68,6 +68,7 @@ namespace AIMeter
                 try { add(Crush(p, pl)); } catch (Exception) { }
                 try { add(Cline(p, pl)); } catch (Exception) { }
                 try { add(Hermes(p, pl)); } catch (Exception) { }
+                try { add(Vibe(p, pl)); } catch (Exception) { }
             }
             try
             {
@@ -631,6 +632,205 @@ namespace AIMeter
             }
             catch (IOException) { return ""; }
             catch (UnauthorizedAccessException) { return ""; }
+        }
+
+        // ================================================================ Mistral Vibe
+        /// <summary>
+        /// Mistral Vibe keeps sessions in VIBE_HOME or ~/.vibe (logs/session/unified/<session-id>/listing-summary.json).
+        /// Active sessions have a lock in logs/session/active/<session-id>.lock.json naming the running PID. Stale
+        /// running status without a live lock degrades to idle. Transcripts (journal/, chunks/) and prompt previews
+        /// are never read.
+        /// </summary>
+        private static IEnumerable<Found> Vibe(Probe p, Place pl)
+        {
+            string env = pl.Where == "Windows" ? Environment.GetEnvironmentVariable("VIBE_HOME") : null;
+            string root = !string.IsNullOrEmpty(env) ? env : Path.Combine(pl.Home, ".vibe");
+            string unifiedDir = Path.Combine(root, @"logs\session\unified");
+            if (!Directory.Exists(unifiedDir)) return new Found[0];
+
+            var liveLocks = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            string activeDir = Path.Combine(root, @"logs\session\active");
+            if (Directory.Exists(activeDir))
+            {
+                foreach (var lockFi in Probe.SafeFiles(activeDir, "*.lock.json"))
+                {
+                    string name = lockFi.Name;
+                    if (!name.EndsWith(".lock.json", StringComparison.OrdinalIgnoreCase)) continue;
+                    string sessionId = name.Substring(0, name.Length - ".lock.json".Length);
+                    if (string.IsNullOrEmpty(sessionId)) continue;
+
+                    var lockData = ReadJsonShared(lockFi.FullName, 4096);
+                    uint pid = (uint)(JPath.Num(JPath.Get(lockData, "process_id")) ?? JPath.Num(JPath.Get(lockData, "pid")) ?? 0);
+                    if (pid > 0 && IsLiveProcess(p, pl, pid))
+                        liveLocks[sessionId] = pid;
+                }
+            }
+
+            var list = new List<Found>();
+            DateTime now = DateTime.Now;
+
+            foreach (var sessionDir in Probe.SafeDirs(unifiedDir))
+            {
+                string sessionId = Path.GetFileName(sessionDir);
+                if (string.IsNullOrEmpty(sessionId) || sessionId.StartsWith("child-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool hasLiveLock = liveLocks.ContainsKey(sessionId);
+
+                string summaryPath = Path.Combine(sessionDir, "listing-summary.json");
+                var fi = new FileInfo(summaryPath);
+                if (!fi.Exists || fi.Length > 512 * 1024) continue;
+
+                var raw = p != null
+                    ? (VibeSummary)p.Cached("agent:vibe:" + fi.FullName, fi, () => ReadVibeSummary(fi))
+                    : ReadVibeSummary(fi);
+
+                if (raw == null || raw.IsSubagent) continue;
+
+                DateTime updated = raw.UpdatedAt.HasValue ? raw.UpdatedAt.Value : fi.LastWriteTime;
+
+                if (hasLiveLock)
+                {
+                    DateTime latest = SessionLatestWrite(sessionDir, updated);
+                    string lockPath = Path.Combine(activeDir, sessionId + ".lock.json");
+                    try
+                    {
+                        var lockFi = new FileInfo(lockPath);
+                        if (lockFi.Exists && lockFi.LastWriteTime > latest) latest = lockFi.LastWriteTime;
+                    }
+                    catch (Exception) { }
+
+                    if (latest > updated) updated = latest;
+                }
+
+                if ((now - updated).TotalMinutes > RecentMinutes) continue;
+
+                bool busy = hasLiveLock && raw.StatusType == "running";
+
+                var f = new Found
+                {
+                    Agent = "Mistral Vibe",
+                    Provider = "mistral",
+                    File = fi.FullName,
+                    Title = raw.Title,
+                    Cwd = raw.Cwd,
+                    Model = raw.Model,
+                    Context = raw.Context,
+                    Updated = updated,
+                    Pending = busy,
+                    Fresh = double.MaxValue
+                };
+                list.Add(f);
+            }
+
+            return list;
+        }
+
+        private sealed class VibeSummary
+        {
+            public bool IsSubagent;
+            public string Title;
+            public string Cwd;
+            public string Model;
+            public string StatusType;
+            public DateTime? UpdatedAt;
+            public int Context;
+        }
+
+        private static VibeSummary ReadVibeSummary(FileInfo fi)
+        {
+            var dict = ReadJsonShared(fi.FullName, 512 * 1024);
+            if (dict == null) return null;
+
+            var entry = JPath.Get(dict, "entry");
+            if (entry == null) return null;
+
+            string sessionId = JPath.Str(JPath.Get(entry, "session_id"));
+            string parentSessionId = JPath.Str(JPath.Get(entry, "session.parentSessionId"))
+                                  ?? JPath.Str(JPath.Get(entry, "metadata.parent_session_id"))
+                                  ?? JPath.Str(JPath.Get(entry, "identity.parent_session_id"));
+            string kind = JPath.Str(JPath.Get(entry, "identity.kind"));
+
+            bool isSubagent = !string.IsNullOrEmpty(parentSessionId)
+                || string.Equals(kind, "subagent", StringComparison.OrdinalIgnoreCase)
+                || (sessionId != null && sessionId.StartsWith("child-", StringComparison.OrdinalIgnoreCase));
+
+            if (isSubagent) return new VibeSummary { IsSubagent = true };
+
+            string title = JPath.Str(JPath.Get(entry, "session.title"));
+            string cwd = JPath.Str(JPath.Get(entry, "metadata.cwd"));
+            string model = JPath.Str(JPath.Get(entry, "metadata.active_model"));
+            string statusType = JPath.Str(JPath.Get(entry, "session.status.type"));
+            DateTime? updated = Json.FromUnixMs(JPath.Num(JPath.Get(entry, "session.updatedAt")));
+
+            int context = (int)(JPath.Num(JPath.Get(entry, "session.contextUsage.totalTokens"))
+                ?? ((JPath.Num(JPath.Get(entry, "session.contextUsage.inputTokens")) ?? 0)
+                  + (JPath.Num(JPath.Get(entry, "session.contextUsage.outputTokens")) ?? 0)));
+
+            return new VibeSummary
+            {
+                IsSubagent = false,
+                Title = string.IsNullOrEmpty(title) ? null : title,
+                Cwd = cwd,
+                Model = model,
+                StatusType = statusType != null ? statusType.ToLowerInvariant() : null,
+                UpdatedAt = updated,
+                Context = context
+            };
+        }
+
+        private static DateTime SessionLatestWrite(string sessionDir, DateTime current)
+        {
+            DateTime latest = current;
+            foreach (var f in Probe.SafeFiles(sessionDir, "*"))
+                if (f.LastWriteTime > latest) latest = f.LastWriteTime;
+            foreach (var sub in Probe.SafeDirs(sessionDir))
+                foreach (var f in Probe.SafeFiles(sub, "*"))
+                    if (f.LastWriteTime > latest) latest = f.LastWriteTime;
+            return latest;
+        }
+
+        private static bool IsLiveProcess(Probe p, Place pl, uint pid)
+        {
+            if (pid == 0) return false;
+            if (pl.Where == "Windows")
+                return p != null && p.Procs != null && p.Procs.ContainsKey(pid);
+
+            // WSL: check distro's /proc/<pid>
+            string distroRoot = null;
+            try
+            {
+                var parent = Directory.GetParent(pl.Home);
+                if (parent != null && parent.Parent != null) distroRoot = parent.Parent.FullName;
+            }
+            catch (Exception) { }
+            if (distroRoot == null && p != null && !string.IsNullOrEmpty(p.WslRoot))
+                distroRoot = p.WslRoot;
+            if (distroRoot == null) return false;
+            try
+            {
+                return Directory.Exists(Path.Combine(distroRoot, "proc", pid.ToString(CultureInfo.InvariantCulture)));
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static Dictionary<string, object> ReadJsonShared(string path, int maxBytes)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
+                {
+                    if (stream.Length > maxBytes) return null;
+                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        string text = reader.ReadToEnd();
+                        Json.BytesRead += text.Length;
+                        return Json.Parse(text);
+                    }
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
     }
 }
