@@ -56,6 +56,7 @@ namespace AIMeter
             FetchFreeModels(p, req != null);
             st.Catalogue = WithRates(catalogue, DateTime.Now);
             st.Plan = plan;
+            if (D.OffPeak != null) st.OffPeak = D.OffPeak.Evaluate(DateTime.UtcNow, TimeZoneInfo.Local);
             if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             if (problem != null && live == null)
             {

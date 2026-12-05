@@ -47,6 +47,7 @@ Claude, ChatGPT/Codex and GitHub Copilot need custom sign-in flows and stay in c
 | `plan` | Path of the plan name in the answer, shown as a badge. |
 | `limits` | The bars, see below. |
 | `notes` | Extra lines under the bars, see below. |
+| `offPeak` | The weekly hours in which the service charges less, shown in local time on the card and the taskbar, see below. |
 | `freeModels` | A request (`url`, `headers`, `interval` in minutes, default 360; `{token}` is filled as in `request`) for the service's model list, see below. With a `request`, the list is read only while that request succeeds. Without one, it is read whenever the key it names is available, so a service without a usage endpoint can still list its models. Such a service is a **model catalogue**: it has nothing to show on the taskbar, in the panel or on the widget, so it appears only in Settings, under *Model catalogues for AI apps*. It stays off until the user turns it on, even when its key is found, and its models reach AI apps through MCP. |
 | `i18n` | Translations of your texts: `{ "it": { "English text": "Testo italiano" } }`. Languages: `it`, `es`, `fr`, `de`, `pt`. |
 
@@ -75,6 +76,29 @@ In `url`, `headers` and `body` you can use `{token}`, `{jwt.claim}` (a claim of 
 | `pool` | Name of the counter the limits draw from, such as `openrouter:free`. `{model}` stands for each model id when every model has its own. |
 | `allowance` | For a free tier (`free.kind: "free_tier"`): priced models that are free within a daily allocation, as Cloudflare's 10,000 Neurons. `metric` names the limit that counts it, `unit` its unit, `usdPerUnit` the price of one unit beyond it, and `reserve` the units never offered to a task. A delegated task gets the rest as a budget ([MCP](MCP.md#free-tiers-cloudflare-workers-ai)). |
 | `limits` | Rate limits of the free models. Each one has a `metric` (`requests_per_minute`, `requests_per_day`, `tokens_per_minute`, `input_tokens_per_minute`, `tokens_per_day`, `concurrent_requests`), a `scope` (`account`, `project`, `model`), `perModel`, and a `source` (`documented`, `provider_reported` or `unknown`) with `reference`, `checked` and `note`. `limit`, `used` and `remaining` are numbers stated in the file, or paths into the usage answer for `provider_reported`. `period: "day"` with `resetZone` (`UTC` by default, or `America/Los_Angeles`) gives the next reset. `emptyIsZero`, as in usage limits, names a list of the usage answer that, present and empty, means nothing used. A limit that exists but has no known value keeps its metric with `source: "unknown"`: never write a guess. |
+
+### `offPeak`
+
+```json
+"offPeak": {
+  "discount": "50% off",
+  "timezone": "UTC",
+  "note": "Optional extra note (e.g. holidays).",
+  "windows": [
+    { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "00:00", "end": "01:00" },
+    { "days": ["sat", "sun"], "start": "00:00", "end": "24:00" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `discount` | Optional short English label, translatable in `i18n`. |
+| `timezone` | Time zone of the windows: `UTC` (default), an offset such as `+08:00` or `UTC-5`, or a Windows time zone ID such as `China Standard Time`. |
+| `note` | Optional English text for what the windows cannot say, such as holidays; translatable in `i18n`. |
+| `windows` | The off-peak hours. `days` lists `mon` to `sun` (all seven when omitted or `"all"`); `start` goes from `00:00` to `23:59` and `end` from `00:00` to `24:00`. The start is included and the end is not. An `end` not after `start` (including equal `start` and `end`, which spans all 24 hours) runs past midnight into the next day. |
+
+While it is off-peak the card shows a badge and the taskbar pill a green dot. The card lists the week converted to the PC's time zone, at the current offset, and says when the price next changes. A schedule with a time zone, day or time that cannot be read is ignored as a whole. State only hours the service documents.
 
 ### Paths
 

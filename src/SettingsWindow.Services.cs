@@ -128,7 +128,7 @@ namespace AIMeter
 
             // Let users choose which limits, spending summaries and models appear in a service card.
             var prov = LastState(s.Id);
-            if (prov == null || (prov.Usage == null && prov.Catalogue == null) || prov.Models != null) return;
+            if (prov == null || (prov.Usage == null && prov.Catalogue == null && prov.OffPeak == null) || prov.Models != null) return;
             var vis = new List<FrameworkElement>();
             var usage = prov.Usage ?? new Usage();
             foreach (var w in usage.Windows.Where(x => !x.Hidden))
@@ -141,6 +141,8 @@ namespace AIMeter
                 vis.Add(Row(null, L.T("Models used today"), L.T("From OpenCode, Pi, Kilo and Hermes, with the cost they computed"), RowToggle(s.Id, "*models")));
             if (prov.Catalogue != null || (def != null && Json.Obj(def.Raw, "freeModels") != null))
                 vis.Add(Row(null, L.T("Free models"), L.T("From the service's public model list, with the date each one stops being free when announced"), RowToggle(s.Id, "*free")));
+            if (prov.OffPeak != null || (def != null && def.OffPeak != null))
+                vis.Add(Row(null, L.T("Off-peak hours"), L.T("Weekly off-peak schedule in local time"), RowToggle(s.Id, "*offpeak")));
             if (vis.Count == 0) return;
             Section(L.T("In the panel"));
             Hint(L.T("What this service's card shows in the panel and in the desktop widget. The pill shows the limit chosen in Limit in the taskbar."));

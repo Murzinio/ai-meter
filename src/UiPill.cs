@@ -137,6 +137,14 @@ namespace AIMeter
                     dot.SetResourceReference(Border.BorderBrushProperty, "Fallback");
                     logoHost.Children.Add(dot);
                 }
+                if (p.OffPeak != null && p.OffPeak.Active)
+                {
+                    // At the bottom, clear of the working-session dot at the top.
+                    var offPeak = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -2, -2), BorderThickness = new Thickness(1.2) };
+                    offPeak.SetResourceReference(Border.BackgroundProperty, "Success");
+                    offPeak.SetResourceReference(Border.BorderBrushProperty, "Fallback");
+                    logoHost.Children.Add(offPeak);
+                }
                 item.Children.Add(logoHost);
 
                 bool any = false;

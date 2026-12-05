@@ -16,6 +16,18 @@ namespace AIMeter
         {
             // ======================================================================== Italian
             { "it", D(
+                // Off-peak pricing.
+                "Off-peak", "Fuori punta",
+                "All day", "Tutto il giorno",
+                "Off-peak now", "Ora fuori punta",
+                "Off-peak now ({0})", "Ora fuori punta ({0})",
+                "Off-peak now ({0}) · ends {1}", "Ora fuori punta ({0}) · fino a: {1}",
+                "Off-peak now · ends {0}", "Ora fuori punta · fino a: {0}",
+                "Off-peak ({0}) · starts {1}", "Fuori punta ({0}) · inizia: {1}",
+                "Off-peak · starts {0}", "Fuori punta · inizia: {0}",
+                "Off-peak hours (local time):", "Orari fuori punta (ora locale):",
+                "Off-peak hours", "Orari fuori punta",
+                "Weekly off-peak schedule in local time", "Orari settimanali fuori punta in ora locale",
                 // Limit values, as every surface states them.
                 "{0}%", "{0}%", "{0}% left", "{0}% rimasto",
                 "{0}% used", "{0}% usato", "{0} left", "{0} rimasti",
@@ -364,6 +376,18 @@ namespace AIMeter
 
             // ======================================================================== Spanish
             { "es", D(
+                // Off-peak pricing.
+                "Off-peak", "Horas valle",
+                "All day", "Todo el día",
+                "Off-peak now", "Ahora en horas valle",
+                "Off-peak now ({0})", "Ahora en horas valle ({0})",
+                "Off-peak now ({0}) · ends {1}", "Ahora en horas valle ({0}) · terminan: {1}",
+                "Off-peak now · ends {0}", "Ahora en horas valle · terminan: {0}",
+                "Off-peak ({0}) · starts {1}", "Horas valle ({0}) · empiezan: {1}",
+                "Off-peak · starts {0}", "Horas valle · empiezan: {0}",
+                "Off-peak hours (local time):", "Horas valle (hora local):",
+                "Off-peak hours", "Horas valle",
+                "Weekly off-peak schedule in local time", "Horario semanal de horas valle en hora local",
                 // Limit values, as every surface states them.
                 "{0}%", "{0}%", "{0}% left", "queda un {0}%",
                 "{0}% used", "{0}% usado", "{0} left", "quedan {0}",
@@ -712,6 +736,18 @@ namespace AIMeter
 
             // ======================================================================== French
             { "fr", D(
+                // Off-peak pricing.
+                "Off-peak", "Heures creuses",
+                "All day", "Toute la journée",
+                "Off-peak now", "En heures creuses",
+                "Off-peak now ({0})", "En heures creuses ({0})",
+                "Off-peak now ({0}) · ends {1}", "En heures creuses ({0}) · fin : {1}",
+                "Off-peak now · ends {0}", "En heures creuses · fin : {0}",
+                "Off-peak ({0}) · starts {1}", "Heures creuses ({0}) · début : {1}",
+                "Off-peak · starts {0}", "Heures creuses · début : {0}",
+                "Off-peak hours (local time):", "Heures creuses (heure locale) :",
+                "Off-peak hours", "Heures creuses",
+                "Weekly off-peak schedule in local time", "Horaires hebdomadaires en heures creuses (heure locale)",
                 // Limit values, as every surface states them.
                 "{0}%", "{0} %", "{0}% left", "{0} % restant",
                 "{0}% used", "{0} % utilisé", "{0} left", "{0} restants",
@@ -1060,6 +1096,18 @@ namespace AIMeter
 
             // ======================================================================== German
             { "de", D(
+                // Off-peak pricing.
+                "Off-peak", "Nebenzeit",
+                "All day", "Ganztägig",
+                "Off-peak now", "Jetzt Nebenzeit",
+                "Off-peak now ({0})", "Jetzt Nebenzeit ({0})",
+                "Off-peak now ({0}) · ends {1}", "Jetzt Nebenzeit ({0}) · endet: {1}",
+                "Off-peak now · ends {0}", "Jetzt Nebenzeit · endet: {0}",
+                "Off-peak ({0}) · starts {1}", "Nebenzeit ({0}) · beginnt: {1}",
+                "Off-peak · starts {0}", "Nebenzeit · beginnt: {0}",
+                "Off-peak hours (local time):", "Nebenzeiten (Ortszeit):",
+                "Off-peak hours", "Nebenzeiten",
+                "Weekly off-peak schedule in local time", "Wöchentliche Nebenzeiten in Ortszeit",
                 // Limit values, as every surface states them.
                 "{0}%", "{0} %", "{0}% left", "noch {0} %",
                 "{0}% used", "{0} % verbraucht", "{0} left", "noch {0}",
@@ -1408,6 +1456,18 @@ namespace AIMeter
 
             // ======================================================================== Portuguese
             { "pt", D(
+                // Off-peak pricing.
+                "Off-peak", "Fora de pico",
+                "All day", "O dia todo",
+                "Off-peak now", "Fora de pico agora",
+                "Off-peak now ({0})", "Fora de pico agora ({0})",
+                "Off-peak now ({0}) · ends {1}", "Fora de pico agora ({0}) · termina: {1}",
+                "Off-peak now · ends {0}", "Fora de pico agora · termina: {0}",
+                "Off-peak ({0}) · starts {1}", "Fora de pico ({0}) · começa: {1}",
+                "Off-peak · starts {0}", "Fora de pico · começa: {0}",
+                "Off-peak hours (local time):", "Horários fora de pico (hora local):",
+                "Off-peak hours", "Horários fora de pico",
+                "Weekly off-peak schedule in local time", "Horário semanal fora de pico na hora local",
                 // Limit values, as every surface states them.
                 "{0}%", "{0}%", "{0}% left", "{0}% restante",
                 "{0}% used", "{0}% usado", "{0} left", "restam {0}",

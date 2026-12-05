@@ -15,11 +15,22 @@
     { "when": "balance_infos[0].granted_balance", "text": "Including {0} of granted credit",
       "values": [{ "path": "balance_infos[0].granted_balance", "currencyPath": "balance_infos[0].currency" }] }
   ],
+  "offPeak": {
+    "discount": "50% off",
+    "timezone": "UTC",
+    "note": "Chinese public holidays are also off-peak all day.",
+    "windows": [
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "00:00", "end": "01:00" },
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "04:00", "end": "06:00" },
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "10:00", "end": "24:00" },
+      { "days": ["sat", "sun"], "start": "00:00", "end": "24:00" }
+    ]
+  },
   "i18n": {
-    "it": { "Remaining balance of your DeepSeek API account.": "Saldo residuo del tuo account API di DeepSeek.", "Including {0} of granted credit": "Di cui {0} di credito omaggio" },
-    "es": { "Remaining balance of your DeepSeek API account.": "Saldo restante de tu cuenta API de DeepSeek.", "Including {0} of granted credit": "Incluye {0} de crédito de regalo" },
-    "fr": { "Remaining balance of your DeepSeek API account.": "Solde restant de votre compte API DeepSeek.", "Including {0} of granted credit": "Dont {0} de crédit offert" },
-    "de": { "Remaining balance of your DeepSeek API account.": "Restguthaben deines DeepSeek-API-Kontos.", "Including {0} of granted credit": "Davon {0} geschenktes Guthaben" },
-    "pt": { "Remaining balance of your DeepSeek API account.": "Saldo restante da sua conta de API do DeepSeek.", "Including {0} of granted credit": "Inclui {0} de crédito concedido" }
+    "it": { "50% off": "50% di sconto", "Chinese public holidays are also off-peak all day.": "Anche i giorni festivi cinesi sono fuori punta per tutto il giorno.", "Remaining balance of your DeepSeek API account.": "Saldo residuo del tuo account API di DeepSeek.", "Including {0} of granted credit": "Di cui {0} di credito omaggio" },
+    "es": { "50% off": "50% de descuento", "Chinese public holidays are also off-peak all day.": "Los festivos chinos también son horas valle todo el día.", "Remaining balance of your DeepSeek API account.": "Saldo restante de tu cuenta API de DeepSeek.", "Including {0} of granted credit": "Incluye {0} de crédito de regalo" },
+    "fr": { "50% off": "50 % de réduction", "Chinese public holidays are also off-peak all day.": "Les jours fériés chinois sont aussi en heures creuses toute la journée.", "Remaining balance of your DeepSeek API account.": "Solde restant de votre compte API DeepSeek.", "Including {0} of granted credit": "Dont {0} de crédit offert" },
+    "de": { "50% off": "50 % Rabatt", "Chinese public holidays are also off-peak all day.": "An chinesischen Feiertagen gilt ebenfalls ganztägig die Nebenzeit.", "Remaining balance of your DeepSeek API account.": "Restguthaben deines DeepSeek-API-Kontos.", "Including {0} of granted credit": "Davon {0} geschenktes Guthaben" },
+    "pt": { "50% off": "50% de desconto", "Chinese public holidays are also off-peak all day.": "Os feriados chineses também são fora de pico o dia todo.", "Remaining balance of your DeepSeek API account.": "Saldo restante da sua conta de API do DeepSeek.", "Including {0} of granted credit": "Inclui {0} de crédito concedido" }
   }
 }
