@@ -18,12 +18,16 @@ namespace AIMeter
         internal const int DayMinutes = 24 * 60;
         internal const int WeekMinutes = 7 * DayMinutes;
         private static readonly string[] DayNames = { "mon", "tue", "wed", "thu", "fri", "sat", "sun" };
+        private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
 
         /// <summary>A half-open interval [Start, End) in minutes.</summary>
-        internal struct Interval
+        internal struct Interval : IEquatable<Interval>
         {
             public readonly int Start, End;
             public Interval(int start, int end) { Start = start; End = end; }
+            public bool Equals(Interval other) { return Start == other.Start && End == other.End; }
+            public override bool Equals(object obj) { return obj is Interval && Equals((Interval)obj); }
+            public override int GetHashCode() { unchecked { return (Start * 397) ^ End; } }
         }
 
         public string Discount { get; private set; }   // English text, translated when shown.
@@ -78,7 +82,7 @@ namespace AIMeter
         /// <summary>Minutes of "HH:mm", from 00:00 to 24:00; -1 for anything else.</summary>
         private static int ParseTime(string text)
         {
-            var m = Regex.Match(text ?? "", @"^([0-9]{2}):([0-9]{2})\z");
+            var m = Regex.Match(text ?? "", @"^([0-9]{2}):([0-9]{2})\z", RegexOptions.None, RegexTimeout);
             if (!m.Success) return -1;
             int hours = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
             int minutes = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
@@ -92,7 +96,7 @@ namespace AIMeter
             if (string.IsNullOrWhiteSpace(text)) return TimeZoneInfo.Utc;
             text = text.Trim();
             if (text.Equals("UTC", StringComparison.OrdinalIgnoreCase)) return TimeZoneInfo.Utc;
-            var m = Regex.Match(text, @"^(?:UTC)?([+-])([0-9]{1,2})(?::([0-9]{2}))?\z", RegexOptions.IgnoreCase);
+            var m = Regex.Match(text, @"^(?:UTC)?([+-])([0-9]{1,2})(?::([0-9]{2}))?\z", RegexOptions.IgnoreCase, RegexTimeout);
             if (m.Success)
             {
                 int hours = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
@@ -239,7 +243,8 @@ namespace AIMeter
             }
 
             var lines = new List<string>();
-            for (int first = 0; first < 7;)
+            int first = 0;
+            while (first < 7)
             {
                 int last = first;
                 while (last < 6 && days[last + 1] == days[first]) last++;
