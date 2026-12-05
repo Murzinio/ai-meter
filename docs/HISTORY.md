@@ -9,7 +9,7 @@ The archive is `%APPDATA%\AIMeter\history.sqlite3`. Windows supplies SQLite thro
 | Data | Source and meaning |
 | --- | --- |
 | Quota readings | The original measurement time, capture time, limit identity, reset boundaries, percentage, monetary allowance, plan and source. Repeated snapshots of the same response add no duplicate observation. Cached responses and stale extras add no fresh readings. |
-| Spending and balances | Numeric amounts, weekly usage breakdowns and units retained separately from translated display captions. Estimated spending stays explicitly estimated. Independently fetched extras retain their own measurement time. |
+| Spending, balances and counts | Numeric amounts, weekly usage breakdowns and units retained separately from translated display captions. Counts (requests, tokens) and percentages are listed apart from money. Estimated spending stays explicitly estimated. Independently fetched extras retain their own measurement time. |
 | Token records | Claude Code assistant usage, Codex token-count events, Pi assistant usage, and OpenCode/Kilo message usage. Input, output, cache reads and cache writes remain separate nullable counters. Codex input excludes its separately reported cached input. |
 | Computed costs | Costs reported by Pi and OpenCode/Kilo in USD. These are tool-computed API estimates, including the subset of responses for which a cost is available. They are not a subscription invoice. |
 | Session feedback | An optional, editable value: yes, partly, no, or unrated. It annotates observed session metrics without changing them. |

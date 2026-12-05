@@ -763,10 +763,14 @@ namespace AIMeter
             if (balance != null)
             {
                 var m = new Money { Currency = currency ?? "USD" };
-                w.RightText = currency != null ? m.Format(balance.Value * scale) : balance.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                // "unit" names what a row without a currency counts; such an amount is never treated as money.
+                string unit = currency == null ? Json.Str(spec, "unit") : null;
+                w.RightText = currency != null ? m.Format(balance.Value * scale)
+                    : unit != null ? (balance.Value * scale).ToString("#,0.##", L.Culture)
+                    : balance.Value.ToString("0.##", CultureInfo.InvariantCulture);
                 w.NoBar = true;
                 w.Amount = balance.Value * scale;
-                w.AmountUnit = currency ?? "credits";
+                w.AmountUnit = unit != null ? UsageWindow.CountPrefix + unit : currency ?? "credits";
                 return w;
             }
             if (JPath.Truthy(JPath.Get(doc, Json.Str(spec, "unlimited"))) && Json.Str(spec, "unlimited") != null)

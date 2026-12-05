@@ -489,7 +489,7 @@ namespace AIMeter
             if (w.RunsOutAt.HasValue) d["runs_out_at"] = Time(w.RunsOutAt.Value);
             if (w.PacePerHour.HasValue) d["percent_per_hour"] = Math.Round(w.PacePerHour.Value, 2);
             if (w.Spent != null) d["money"] = new Dictionary<string, object> { { "used", w.Spent.Used }, { "limit", w.Spent.Limit }, { "currency", w.Spent.Currency } };
-            if (w.Amount.HasValue) { d["amount"] = w.Amount.Value; if (w.AmountUnit != null) d["unit"] = w.AmountUnit; }
+            if (w.Amount.HasValue) { d["amount"] = w.Amount.Value; if (w.AmountUnit != null) d["unit"] = UsageWindow.UnitName(w.AmountUnit); }
             if (w.IsEstimated) d["estimated"] = true;
             if (w.Budget) d["budget"] = true;
             if (w.RightText != null) d["value"] = w.RightText;
@@ -1100,7 +1100,7 @@ namespace AIMeter
             foreach (var p in providers.Where(x => x.Usage != null))
             {
                 var models = p.Usage.TodayModels ?? new List<ModelCost>();
-                var money = p.Usage.Windows.Where(w => w.Spent != null || (w.Amount.HasValue && w.AmountUnit != null)).ToList();
+                var money = p.Usage.Windows.Where(w => w.Spent != null || (w.Amount.HasValue && UsageWindow.IsMoneyUnit(w.AmountUnit))).ToList();
                 if (models.Count == 0 && money.Count == 0) continue;
                 var entry = Service(p);
                 entry["today_models"] = models.Select(m => (object)new Dictionary<string, object>
