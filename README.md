@@ -326,7 +326,7 @@ Bug reports, translations, new services and code are welcome: see [CONTRIBUTING.
 
 Thank you to everyone who has made AI Meter better.
 
-- [@Murzinio](https://github.com/Murzinio): the Z.ai Coding Plan, xAI, Mistral Vibe, Grok and Modal services, Grok CLI sessions, and the reports behind the Antigravity sign-in fix, the taskbar switch and the desktop widget fix.
+- [@Murzinio](https://github.com/Murzinio): the Z.ai Coding Plan, xAI, Mistral Vibe, Grok, Modal, Xiaomi MiMo and Muse Code services, Grok CLI and Mistral Vibe sessions, off-peak hours for DeepSeek and Z.ai, the video memory reading, and the reports behind the Antigravity sign-in fix, the taskbar switch and the desktop widget fix.
 - [@Juris-S](https://github.com/Juris-S): the Gemini quotas for Antigravity.
 - [@lalibi](https://github.com/lalibi): the report behind the ChatGPT limits fix with T3 Code.
 

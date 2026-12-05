@@ -1,3 +1,8 @@
+## What changed since 0.14.1
+
+### Thanks
+- [@Murzinio](https://github.com/Murzinio) wrote the Xiaomi MiMo service (#137), the Muse Code service (#144), the Mistral Vibe sessions on the Mistral Vibe card (#142), the off-peak hours for DeepSeek and Z.ai (#143), and the video memory reading that matches Task Manager (#141).
+
 ## What changed in 0.14.1
 
 - **ChatGPT's limits stay in place while T3 Code runs a chat.** With T3 Code's *Connect with ChatGPT* sign-in, Codex logs usage readings without the plan's limits, and AI Meter took the newest of them as the current reading: the taskbar pill showed a dash instead of ChatGPT's percentage. Those readings are now skipped (#136).
