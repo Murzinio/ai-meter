@@ -10,5 +10,5 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("Copyright (c) 2026 Giuseppe Gabriele Di Chiara. Apache License 2.0.")]
 [assembly: AssemblyVersion("0.14.1.0")]
 [assembly: AssemblyFileVersion("0.14.1.0")]
-[assembly: AssemblyInformationalVersion("0.14.1-beta.1")]
+[assembly: AssemblyInformationalVersion("0.14.1")]
 [assembly: ComVisible(false)]

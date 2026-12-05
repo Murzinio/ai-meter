@@ -202,7 +202,7 @@ namespace AIMeter
             overview.Children.Add(counters);
             if (report.Days.Count > 0) overview.Children.Add(ActivityCard(false));
             else if (report.Trend.Count > 0) overview.Children.Add(QuotaCard());
-            else if (report.Amounts.Count > 0) overview.Children.Add(AmountsCard());
+            else if (report.Amounts.Count > 0) AddAmounts(overview);
             else overview.Children.Add(Empty("Session measurements are not available yet", "Quota readings can be available before a supported tool records session metrics", null, null));
 
             if (report.Models.Count > 0) overview.Children.Add(ModelsCard());
@@ -474,14 +474,23 @@ namespace AIMeter
                     HistoryVisuals.ProviderName(Text(row[0])), AccountLabel(row[1], Convert.ToInt64(row[12]) != 0), MetricLabel(Text(row[2])), HistoryStore.Time(row[3]).ToString("g", L.Culture),
                     Convert.ToDouble(row[7]).ToString("0.##", L.Culture) + "%", Math.Max(0, Math.Min(100, 100 - Convert.ToDouble(row[11]))).ToString("0.##", L.Culture) + "%", Number(row[8]) })),
                 HistoryVisuals.Details("About account identities", Note("Account fingerprints identify credentials when available; otherwise account identity is unknown and comparisons are disabled. A credential change starts a separate history."))));
-            if (report.Amounts.Count > 0) quotas.Children.Add(AmountsCard());
+            if (report.Amounts.Count > 0) AddAmounts(quotas);
         }
 
-        private Border AmountsCard()
+        /// <summary>Money, and the amounts that are not money, such as counts, in separate tables.</summary>
+        private void AddAmounts(Panel panel)
         {
-            return Card("Spending and balances", "Amounts retain the unit and data quality reported by their source",
-                Table(new[] { "Services", "Account", "Limit", "Amount", "Unit", "Quality" }, report.Amounts.Select(row => new[] {
-                    HistoryVisuals.ProviderName(Text(row[0])), AccountLabel(row[9], Text(row[10]).Contains("unidentified-account")), MetricLabel(Text(row[1])), Amount(row[3] ?? row[5]), Text(row[4] ?? row[7]), L.T(Text(row[8])) })));
+            var money = report.Amounts.Where(row => row[4] == null || UsageWindow.IsMoneyUnit(Text(row[4]))).ToList();
+            var other = report.Amounts.Except(money).ToList();
+            if (money.Count > 0) panel.Children.Add(AmountsCard("Spending and balances", "Amounts retain the unit and data quality reported by their source", money));
+            if (other.Count > 0) panel.Children.Add(AmountsCard("Counts and shares", "Readings such as requests, tokens and percentages, which are not money", other));
+        }
+
+        private Border AmountsCard(string title, string description, List<object[]> rows)
+        {
+            return Card(title, description,
+                Table(new[] { "Services", "Account", "Limit", "Amount", "Unit", "Quality" }, rows.Select(row => new[] {
+                    HistoryVisuals.ProviderName(Text(row[0])), AccountLabel(row[9], Text(row[10]).Contains("unidentified-account")), MetricLabel(Text(row[1])), row[4] != null && !UsageWindow.IsMoneyUnit(Text(row[4])) ? Quantity(row[3]) : Amount(row[3] ?? row[5]), row[4] != null ? L.T(UsageWindow.UnitName(Text(row[4]))) : Text(row[7]), L.T(Text(row[8])) })));
         }
 
         private Border ActivityCard(bool details)
@@ -513,6 +522,7 @@ namespace AIMeter
         private DataGrid DaysTable() { return Table(new[] { "Date", "Responses", "Input", "Output", "Cache read", "Cache write", "Computed cost (USD)", "Cost coverage" }, report.Days.Select(row => new[] { Text(row[0]), Number(row[1]), Number(row[2]), Number(row[3]), Number(row[4]), Number(row[5]), Amount(row[6]), Number(row[7]) + "/" + Number(row[1]) })); }
         private static string Text(object value) { return value == null ? "—" : Convert.ToString(value, L.Culture); }
         private static string Number(object value) { return value == null ? "—" : Convert.ToInt64(value).ToString("N0", L.Culture); }
+        private static string Quantity(object value) { return value == null ? "—" : Convert.ToDouble(value).ToString("#,0.##", L.Culture); }
         private static string Amount(object value) { return value == null ? "—" : Convert.ToDouble(value).ToString("0.0000", L.Culture); }
         private static string AccountLabel(object account, bool unknown) { string text = Text(account); return unknown ? L.T("Unknown account") : text.Substring(0, Math.Min(8, text.Length)); }
         private static string MetricLabel(string metric) { return HistoryVisuals.MetricLabel(metric); }

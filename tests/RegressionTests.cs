@@ -84,6 +84,7 @@ namespace AIMeter
             HardeningTests.Register(Test);
             GrokTests.Register(Test);
             ModalTests.Register(Test);
+            MimoTests.Register(Test);
             ManagedPiTests.Register(Test);
             PillTests.Register(Test);
             CodexTests.Register(Test);

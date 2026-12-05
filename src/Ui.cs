@@ -503,10 +503,15 @@ namespace AIMeter
             return L.F(used ? "{0}% used" : "{0}% left", percent);
         }
 
-        /// <summary>A standalone balance or spending value, shown where a service has no limit with a percentage.</summary>
+        /// <summary>
+        /// A standalone value, shown where a service has no limit with a percentage: a balance or spending value before a
+        /// count.
+        /// </summary>
         public static UsageWindow Balance(ProviderState p)
         {
-            return p.Usage == null ? null : p.Usage.Windows.FirstOrDefault(w => w.NoBar && w.RightText != null && !w.Hidden);
+            if (p.Usage == null) return null;
+            var values = p.Usage.Windows.Where(w => w.NoBar && w.RightText != null && !w.Hidden).ToList();
+            return values.FirstOrDefault(w => w.AmountUnit == null || UsageWindow.IsMoneyUnit(w.AmountUnit)) ?? values.FirstOrDefault();
         }
 
         /// <summary>

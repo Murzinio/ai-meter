@@ -30,8 +30,20 @@ namespace AIMeter
         public bool Hidden;       // Pill-only metric; the card presents these values in its spending summary.
         public DateTime? CachedAt; // Last successful extra response, when a later request failed.
         public DateTime? MeasuredAt; // Original response time for an independently fetched extra metric.
-        public double? Amount;    // Numeric standalone balance or spending; never parse a translated caption.
-        public string AmountUnit;
+        public double? Amount;    // Numeric standalone value, such as a balance or a count; never parse a translated caption.
+        public string AmountUnit; // A currency, "credits", "percent", or CountPrefix and what is counted.
+
+        /// <summary>Marks a unit that counts something, such as requests or tokens, rather than money.</summary>
+        public const string CountPrefix = "count:";
+
+        /// <summary>Whether an amount's unit is money: a currency or a service's credits, not a count or a share.</summary>
+        public static bool IsMoneyUnit(string unit) { return unit != null && unit != "percent" && !unit.StartsWith(CountPrefix, StringComparison.Ordinal); }
+
+        /// <summary>A unit as shown to people and apps, without the marker of a count.</summary>
+        public static string UnitName(string unit)
+        {
+            return unit != null && unit.StartsWith(CountPrefix, StringComparison.Ordinal) ? unit.Substring(CountPrefix.Length) : unit;
+        }
         public bool IsEstimated;
         public double Remaining { get { return Math.Max(0, Math.Min(100, 100 - Used)); } }
 

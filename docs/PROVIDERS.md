@@ -93,6 +93,7 @@ A path picks a value from the JSON answer: `data.usage`, `items[0].name`, `items
 | `emptyIsZero` | Path of the list that holds `used`, for services that answer with no rows when nothing was used: only a list that is present and empty counts as zero. Otherwise a missing value is unknown, never zero. |
 | `currency`, `currencyPath`, `scale` | With a currency the row shows money left (`scale: 0.01` for cents). A negative `scale` also flips the sign: xAI reports its prepaid balance in `total.val` as a string of cents that is negative while the account is in credit, so its definition uses `"scale": -0.01`. |
 | `balance` | Path of a balance with no limit: only the amount is shown, without a bar. |
+| `unit` | What a `balance` row without a currency counts, such as `"requests"` or `"tokens"` (translatable in `i18n`). A row with a `unit` is a count: it is never treated as money, neither in History nor in the MCP spend report. Give every amount that is not money or credits a `unit`. A currency takes precedence. |
 | `unlimited` | Path that, when true, shows *unlimited*. |
 | `starts`, `resets` | Paths of the start and reset time: ISO text, Unix seconds or milliseconds. With both, AI Meter knows the length of the window: it uses it for the forecast, the reset notification and the tip before a reset (`short` values `5h`, `7d`, `month` and `1d` also tell it the length). |
 | `period` | `day`, `week` (from Monday) or `month` in UTC: the window's start and reset, for counters whose answer has no reset field. |
