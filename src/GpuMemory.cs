@@ -30,7 +30,7 @@ namespace AIMeter
         /// </summary>
         public static Dictionary<uint, long> SharedByProcess { get { Refresh(); return sharedByPid; } }
 
-        /// <summary>Video memory in use across the whole primary card (bytes).</summary>
+        /// <summary>Video memory in use on the busiest card (bytes), as Task Manager shows it.</summary>
         public static long Used { get { Refresh(); return used; } }
 
         /// <summary>Video memory of the largest card (bytes), 0 if unknown.</summary>
@@ -116,6 +116,7 @@ namespace AIMeter
             finally { Marshal.FreeHGlobal(buf); }
             return map;
         }
+
         /// <summary>
         /// "GPU Adapter Memory" per card (luid_0x…_phys_0): the busiest card, which is the one with the models; -1 when
         /// it cannot be read.
