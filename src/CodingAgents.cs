@@ -35,7 +35,8 @@ namespace AIMeter
             public bool Working { get { return Pending && (DateTime.Now - Updated).TotalMinutes < Fresh; } }
         }
 
-        private sealed class Place { public string Home, Where; }
+        /// <summary>Where sessions are looked for; Root is the WSL distribution's root folder (null on Windows).</summary>
+        private sealed class Place { public string Home, Where, Root; }
 
         public CodingAgents(Settings s) { S = s; }
 
@@ -44,7 +45,7 @@ namespace AIMeter
             if ((DateTime.Now - scannedAt).TotalSeconds < (p.SavingPower ? 120 : 30)) return last;
             scannedAt = DateTime.Now;
             var places = new List<Place> { new Place { Home = Probe.Home, Where = "Windows" } };
-            if (p.WslUp) places.Add(new Place { Home = p.WslHome, Where = "WSL" });
+            if (p.WslUp) places.Add(new Place { Home = p.WslHome, Where = "WSL", Root = p.WslRoot });
             last = Scan(p, places);
             return last;
         }
@@ -797,20 +798,12 @@ namespace AIMeter
             if (pl.Where == "Windows")
                 return p != null && p.Procs != null && p.Procs.ContainsKey(pid);
 
-            // WSL: check distro's /proc/<pid>
-            string distroRoot = null;
+            // WSL: the distribution's /proc/<pid>. The root comes from the place, not from the home folder, whose depth
+            // varies (/root, /home/<user>, /home/<team>/<user>).
+            if (string.IsNullOrEmpty(pl.Root)) return false;
             try
             {
-                var parent = Directory.GetParent(pl.Home);
-                if (parent != null && parent.Parent != null) distroRoot = parent.Parent.FullName;
-            }
-            catch (Exception) { /* No usable parent folder: fall back to the probe's WSL root below. */ }
-            if (distroRoot == null && p != null && !string.IsNullOrEmpty(p.WslRoot))
-                distroRoot = p.WslRoot;
-            if (distroRoot == null) return false;
-            try
-            {
-                return Directory.Exists(Path.Combine(distroRoot, "proc", pid.ToString(CultureInfo.InvariantCulture)));
+                return Directory.Exists(Path.Combine(pl.Root, "proc", pid.ToString(CultureInfo.InvariantCulture)));
             }
             catch (Exception) { return false; }
         }

@@ -293,7 +293,8 @@ namespace AIMeter
             // <distroRoot>\home\<user>\.vibe\...
             // <distroRoot>\proc\<pid>
             string distroRoot = Path.Combine(Settings.Folder, "wsl-distro-" + Guid.NewGuid().ToString("N"));
-            string wslHome = Path.Combine(distroRoot, @"home\linuxuser");
+            // A home two levels below /home: the distribution's root must not be guessed from the home's depth.
+            string wslHome = Path.Combine(distroRoot, @"home\team\linuxuser");
             double ms = ToUnixMs(DateTime.Now.AddMinutes(-5));
 
             string summaryPath = Path.Combine(wslHome, @".vibe\logs\session\unified\sess-wsl\listing-summary.json");
@@ -315,6 +316,7 @@ namespace AIMeter
             var pl = Activator.CreateInstance(placeType);
             placeType.GetField("Home", Any).SetValue(pl, wslHome);
             placeType.GetField("Where", Any).SetValue(pl, "WSL");
+            placeType.GetField("Root", Any).SetValue(pl, distroRoot);
 
             var vibeMethod = typeof(CodingAgents).GetMethod("Vibe", Any);
             var foundEnumerable = (IEnumerable)vibeMethod.Invoke(null, new object[] { probe, pl });
