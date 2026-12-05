@@ -77,6 +77,11 @@ namespace AIMeter
         private static void VideoMemory()
         {
             long gb = 1L << 30;
+            Func<uint, long, KeyValuePair<uint, long>> sample = (status, value) => new KeyValuePair<uint, long>(status, value);
+            const uint invalid = 0xC0000BBA;   // PDH_CSTATUS_INVALID_DATA
+            Assert(GpuMemory.LargestValid(new[] { sample(0, 4 * gb), sample(1, gb), sample(invalid, 0) }) == 4 * gb, "The busiest card was not the one read.");
+            Assert(GpuMemory.LargestValid(new[] { sample(0, 0) }) == 0, "An idle card did not read as empty.");
+            Assert(GpuMemory.LargestValid(new[] { sample(invalid, 0) }) == -1, "An invalid sample hid the fallback to the processes.");
             With("left", "amount", () =>
             {
                 Assert(GpuMemory.Value((long)(6.2 * gb), 8 * gb, Ui.ValueStyle.Number) == "1.8/8.0 GB", "The pill does not show free out of total.");

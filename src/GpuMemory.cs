@@ -14,7 +14,7 @@ namespace AIMeter
     /// </summary>
     internal static class GpuMemory
     {
-        private static IntPtr query, counter, sharedCounter;
+        private static IntPtr query, counter, sharedCounter, adapterCounter;
         private static DateTime readAt = DateTime.MinValue;
         private static Dictionary<uint, long> byPid = new Dictionary<uint, long>();
         private static Dictionary<uint, long> sharedByPid = new Dictionary<uint, long>();
@@ -30,7 +30,7 @@ namespace AIMeter
         /// </summary>
         public static Dictionary<uint, long> SharedByProcess { get { Refresh(); return sharedByPid; } }
 
-        /// <summary>Video memory in use across the whole primary card (bytes).</summary>
+        /// <summary>Video memory in use on the busiest card (bytes), as Task Manager shows it.</summary>
         public static long Used { get { Refresh(); return used; } }
 
         /// <summary>Video memory of the largest card (bytes), 0 if unknown.</summary>
@@ -71,12 +71,18 @@ namespace AIMeter
                     if (PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out counter) != 0) return;
                     // Without this counter only the shared figures are missing.
                     if (PdhAddEnglishCounter(query, @"\GPU Process Memory(*)\Shared Usage", IntPtr.Zero, out sharedCounter) != 0) sharedCounter = IntPtr.Zero;
+                    // Without this counter the card usage falls back to the sum of the processes.
+                    if (PdhAddEnglishCounter(query, @"\GPU Adapter Memory(*)\Dedicated Usage", IntPtr.Zero, out adapterCounter) != 0) adapterCounter = IntPtr.Zero;
                 }
                 if (PdhCollectQueryData(query) != 0) return;
                 map = ReadByProcess(counter);
                 sharedByPid = sharedCounter == IntPtr.Zero ? new Dictionary<uint, long>() : ReadByProcess(sharedCounter);
-                // Card usage: the sum of the processes (overestimates memory shared between processes).
-                if (map.Count > 0) used = Math.Min(map.Values.Sum(), Total > 0 ? Total : long.MaxValue);
+                // Card usage from the adapter counter, as Task Manager shows it. The sum of the processes counts memory
+                // shared between processes once per process (the desktop window manager alone can report most of the
+                // card), so it is only the fallback.
+                long card = adapterCounter == IntPtr.Zero ? -1 : ReadLargestAdapter(adapterCounter);
+                if (card < 0 && map.Count > 0) card = map.Values.Sum();
+                if (card >= 0) used = Math.Min(card, Total > 0 ? Total : long.MaxValue);
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
@@ -110,6 +116,45 @@ namespace AIMeter
             finally { Marshal.FreeHGlobal(buf); }
             return map;
         }
+
+        /// <summary>
+        /// "GPU Adapter Memory" per card (luid_0x…_phys_0): the busiest card, which is the one with the models; -1 when
+        /// it cannot be read.
+        /// </summary>
+        private static long ReadLargestAdapter(IntPtr handle)
+        {
+            uint size = 0, count;
+            PdhGetRawCounterArray(handle, ref size, out count, IntPtr.Zero);
+            if (size == 0) return -1;
+            IntPtr buf = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                if (PdhGetRawCounterArray(handle, ref size, out count, buf) != 0) return -1;
+                int step = Marshal.SizeOf(typeof(RawItem));
+                var samples = new List<KeyValuePair<uint, long>>();
+                for (int k = 0; k < count; k++)
+                {
+                    var item = (RawItem)Marshal.PtrToStructure(buf + k * step, typeof(RawItem));
+                    samples.Add(new KeyValuePair<uint, long>(item.Raw.Status, item.Raw.First));
+                }
+                return LargestValid(samples);
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+
+        /// <summary>
+        /// The largest of the PDH samples (status, value) whose status says the data is valid; -1 when none is. An
+        /// invalid sample reads as 0 and must not hide the fallback.
+        /// </summary>
+        internal static long LargestValid(IEnumerable<KeyValuePair<uint, long>> samples)
+        {
+            const uint ValidData = 0, NewData = 1;   // PDH_CSTATUS_VALID_DATA, PDH_CSTATUS_NEW_DATA
+            long best = -1;
+            foreach (var s in samples)
+                if (s.Key == ValidData || s.Key == NewData) best = Math.Max(best, s.Value);
+            return best;
+        }
+
         /// <summary>From the video driver configuration (the same source as System Information).</summary>
         private static long ReadTotal()
         {
