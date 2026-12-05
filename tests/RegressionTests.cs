@@ -13,7 +13,7 @@ using System.Threading;
 
 namespace AIMeter
 {
-    public static class RegressionTests
+    public static partial class RegressionTests
     {
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
         private static int passed;
@@ -87,6 +87,7 @@ namespace AIMeter
             ManagedPiTests.Register(Test);
             PillTests.Register(Test);
             CodexTests.Register(Test);
+            RegisterMuse();
             Console.WriteLine("PASS: " + passed + " regression tests; isolated files and registry keys, loopback HTTP only.");
         }
 

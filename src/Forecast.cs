@@ -216,7 +216,7 @@ namespace AIMeter
             bool settingsChanged = false;
             foreach (var p in s.Providers)
             {
-                if (p.Usage == null || p.Usage.Source != "live") continue;
+                if (p.Usage == null || p.Usage.Source != "live" || p.Usage.Idle) continue;
                 string choice;
                 if (settings.PillLimits.TryGetValue(p.Id, out choice) && choice != "auto" && !string.IsNullOrEmpty(choice) && Gone(p, choice, now, ref changed))
                 {
