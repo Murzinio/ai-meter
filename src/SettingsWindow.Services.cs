@@ -261,7 +261,14 @@ namespace AIMeter
         /// <summary>API-key rows for a key-based service: the main key, then extra keys that are saved or were requested.</summary>
         private void AddKeyRows(List<FrameworkElement> rows, ServiceDefinition d)
         {
-            if (d == null || !d.UsesKey) return;
+            if (d == null) return;
+            if (!d.UsesKey)
+            {
+                // A definition that reads another program's sign-in can say so, as the built-in CLI services do.
+                string label = Json.Str(d.Auth, "label");
+                if (label != null) rows.Add(Row(null, L.T(label), L.T(Json.Str(d.Auth, "about") ?? ""), null));
+                return;
+            }
             var found = ApiKeys.Has(d.Id) ? null : KeyFinder.Find(d);
             string text = ApiKeys.Has(d.Id) ? L.T("Saved")
                         : found != null ? L.F("Using the key found in {0}", found.Source)

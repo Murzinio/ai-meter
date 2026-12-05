@@ -1,0 +1,92 @@
+{
+  "id": "mimo",
+  "name": "Xiaomi MiMo",
+  "monogram": "Mi",
+  "description": "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).",
+  "color": { "light": "#E85F00", "dark": "#FF8A33" },
+  "detect": { "env": ["MIMO_API_KEY", "XIAOMI_API_KEY"] },
+  "auth": {
+    "type": "key",
+    "ids": ["xiaomi", "mimo"],
+    "env": ["MIMO_API_KEY", "XIAOMI_API_KEY"],
+    "page": "https://platform.xiaomimimo.com/#/console/api-keys",
+    "notice": "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted."
+  },
+  "request": { "url": "https://api.xiaomimimo.com/v1/platform/balance", "headers": { "Authorization": "Bearer {token}" }, "interval": 15 },
+  "spend": { "balance": "balance_infos[0].total_available", "currencyPath": "balance_infos[0].currency" },
+  "limits": [
+    { "label": "Balance", "short": "$", "balance": "balance_infos[0].total_available", "currencyPath": "balance_infos[0].currency" }
+  ],
+  "notes": [
+    { "when": "balance_infos[gift_balance!=0.00]", "text": "Including {0} of bonus credit",
+      "values": [{ "path": "balance_infos[0].gift_balance", "currencyPath": "balance_infos[0].currency" }] }
+  ],
+  "more": [
+    {
+      "request": { "url": "https://api.xiaomimimo.com/v1/platform/usage/daily?start_date={date:utc-month}&end_date={date:utc}", "headers": { "Authorization": "Bearer {token}" } },
+      "limits": [
+        { "label": "API usage this month (UTC)", "short": "$", "balance": { "items": "data", "value": "consumed_amount" }, "currencyPath": "data[0].currency" },
+        { "label": "Requests this month", "short": "m", "unit": "requests", "balance": { "items": "data", "value": "request_count" } },
+        { "label": "Tokens this month", "short": "m", "unit": "tokens", "balance": { "items": "data", "value": "total_tokens" } }
+      ]
+    },
+    {
+      "request": { "url": "https://api.xiaomimimo.com/v1/platform/usage/daily?start_date={date:utc}&end_date={date:utc}", "headers": { "Authorization": "Bearer {token}" } },
+      "limits": [
+        { "label": "API usage today (UTC)", "short": "$", "balance": { "items": "data", "value": "consumed_amount" }, "currencyPath": "data[0].currency" }
+      ]
+    }
+  ],
+  "i18n": {
+    "it": {
+      "requests": "richieste", "tokens": "token",
+      "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).": "Saldo e utilizzo API del tuo account Xiaomi MiMo (a consumo).",
+      "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted.": "Aggiungi una chiave API MiMo a consumo (sk-). Le chiavi Token Plan (tp-) non sono accettate.",
+      "Including {0} of bonus credit": "Di cui {0} di credito bonus",
+      "API usage this month (UTC)": "Utilizzo API del mese (UTC)",
+      "API usage today (UTC)": "Utilizzo API di oggi (UTC)",
+      "Requests this month": "Richieste del mese",
+      "Tokens this month": "Token del mese"
+    },
+    "es": {
+      "requests": "solicitudes", "tokens": "tokens",
+      "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).": "Saldo y uso de la API de tu cuenta de Xiaomi MiMo (pago por uso).",
+      "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted.": "Añade una clave de API de MiMo de pago por uso (sk-). Las claves de Token Plan (tp-) no se aceptan.",
+      "Including {0} of bonus credit": "Incluye {0} de crédito de bonificación",
+      "API usage this month (UTC)": "Uso de la API este mes (UTC)",
+      "API usage today (UTC)": "Uso de la API hoy (UTC)",
+      "Requests this month": "Solicitudes este mes",
+      "Tokens this month": "Tokens este mes"
+    },
+    "fr": {
+      "requests": "requêtes", "tokens": "jetons",
+      "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).": "Solde et utilisation de l'API de votre compte Xiaomi MiMo (paiement à l'usage).",
+      "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted.": "Ajoutez une clé API MiMo à l'usage (sk-). Les clés Token Plan (tp-) ne sont pas acceptées.",
+      "Including {0} of bonus credit": "Dont {0} de crédit bonus",
+      "API usage this month (UTC)": "Utilisation de l'API ce mois-ci (UTC)",
+      "API usage today (UTC)": "Utilisation de l'API aujourd'hui (UTC)",
+      "Requests this month": "Requêtes ce mois-ci",
+      "Tokens this month": "Tokens ce mois-ci"
+    },
+    "de": {
+      "requests": "Anfragen", "tokens": "Token",
+      "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).": "Guthaben und API-Nutzung deines Xiaomi-MiMo-Kontos (nutzungsbasiert).",
+      "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted.": "Füge einen nutzungsbasierten MiMo-API-Schlüssel (sk-) hinzu. Token-Plan-Schlüssel (tp-) werden nicht akzeptiert.",
+      "Including {0} of bonus credit": "Davon {0} Bonusguthaben",
+      "API usage this month (UTC)": "API-Nutzung diesen Monat (UTC)",
+      "API usage today (UTC)": "API-Nutzung heute (UTC)",
+      "Requests this month": "Anfragen diesen Monat",
+      "Tokens this month": "Tokens diesen Monat"
+    },
+    "pt": {
+      "requests": "solicitações", "tokens": "tokens",
+      "Balance and API usage of your Xiaomi MiMo account (pay-as-you-go).": "Saldo e uso da API da sua conta do Xiaomi MiMo (pagamento por uso).",
+      "Add a pay-as-you-go MiMo API key (sk-). Token Plan keys (tp-) are not accepted.": "Adicione uma chave de API do MiMo de pagamento por uso (sk-). Chaves do Token Plan (tp-) não são aceitas.",
+      "Including {0} of bonus credit": "Inclui {0} de crédito bônus",
+      "API usage this month (UTC)": "Uso da API neste mês (UTC)",
+      "API usage today (UTC)": "Uso da API hoje (UTC)",
+      "Requests this month": "Solicitações neste mês",
+      "Tokens this month": "Tokens neste mês"
+    }
+  }
+}

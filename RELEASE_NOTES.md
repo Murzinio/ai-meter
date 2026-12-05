@@ -1,8 +1,7 @@
-## What changed in 0.14.1-beta.1
-
-This is a beta of 0.14.1. It is published as a pre-release: the update notice shows it only if you opt in to betas and release candidates in **Settings → About**. Please report anything that looks wrong.
+## What changed in 0.14.1
 
 - **ChatGPT's limits stay in place while T3 Code runs a chat.** With T3 Code's *Connect with ChatGPT* sign-in, Codex logs usage readings without the plan's limits, and AI Meter took the newest of them as the current reading: the taskbar pill showed a dash instead of ChatGPT's percentage. Those readings are now skipped (#136).
+- **Reset times are no longer cut in half.** When a limit's line was too long for its card, the cut could fall inside the reset time: "resets Tue 16:34" read as "resets Tue 1…", a different day. Lines are now shortened between words, and the tooltip still gives the full times (#145).
 
 ### Thanks
 - [@lalibi](https://github.com/lalibi) reported the missing ChatGPT limits with T3 Code (#136).

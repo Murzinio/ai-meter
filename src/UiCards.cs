@@ -35,7 +35,9 @@ namespace AIMeter
             pct.Margin = new Thickness(8, 0, 0, 0);
             DockPanel.SetDock(pct, Dock.Right);
             top.Children.Add(pct);
-            var left = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Bottom };
+            // Trim at word boundaries: a character cut can split a time ("mar 16:34" -> "mar 1…") and read as a
+            // different date. The tooltip keeps the full start and reset times.
+            var left = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.WordEllipsis, VerticalAlignment = VerticalAlignment.Bottom };
             var lbl = new System.Windows.Documents.Run(LabelOf(w));
             lbl.SetResourceReference(TextElement_Foreground, "Text2");
             left.Inlines.Add(lbl);
