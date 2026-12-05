@@ -462,11 +462,9 @@ namespace AIMeter
                 if (p.Models != null) return LocalSummary(p);
                 var w = Primary(p) ?? Balance(p);
                 string n = p.Name;
-                string offPeak = p.OffPeak != null && p.OffPeak.Active ? " · " + L.T("Off-peak") : "";
-                if (w == null) return L.F("{0}: no data", n) + offPeak;
-                return L.F("{0}: {1} ({2})", n, Value(w, p.Usage, ValueStyle.Long), LabelOf(w)) +
+                return w == null ? L.F("{0}: no data", n) : L.F("{0}: {1} ({2})", n, Value(w, p.Usage, ValueStyle.Long), LabelOf(w)) +
                        (w.ResetsAt.HasValue ? L.F(", resets {0}", Alerts.When(w.ResetsAt.Value)) : "") +
-                       (w.RunsOutAt.HasValue ? " · " + L.F("runs out {0}", Alerts.When(w.RunsOutAt.Value)) : "") + offPeak;
+                       (w.RunsOutAt.HasValue ? " · " + L.F("runs out {0}", Alerts.When(w.RunsOutAt.Value)) : "");
             }));
         }
 

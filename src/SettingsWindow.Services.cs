@@ -142,18 +142,19 @@ namespace AIMeter
             if (prov.Catalogue != null || (def != null && Json.Obj(def.Raw, "freeModels") != null))
                 vis.Add(Row(null, L.T("Free models"), L.T("From the service's public model list, with the date each one stops being free when announced"), RowToggle(s.Id, "*free")));
             if (prov.OffPeak != null || (def != null && def.OffPeak != null))
-                vis.Add(Row(null, L.T("Off-peak hours"), L.T("Weekly off-peak schedule in local time"), RowToggle(s.Id, "*offpeak")));
+                vis.Add(Row(null, L.T("Off-peak hours"), L.T("Weekly off-peak schedule in local time"), RowToggle(s.Id, "*offpeak", true)));
             if (vis.Count == 0) return;
             Section(L.T("In the panel"));
             Hint(L.T("What this service's card shows in the panel and in the desktop widget. The pill shows the limit chosen in Limit in the taskbar."));
             Group(vis.ToArray());
         }
 
-        private CheckBox RowToggle(string id, string key)
+        private CheckBox RowToggle(string id, string key, bool hiddenByDefault = false)
         {
-            return Toggle(!S.RowHidden(id, key), v =>
+            return Toggle(!S.RowHidden(id, key, hiddenByDefault), v =>
             {
-                if (v) S.HiddenRows.Remove(id + "|" + key); else S.HiddenRows[id + "|" + key] = true;
+                // Only a choice that differs from the default is stored.
+                if (!v == hiddenByDefault) S.HiddenRows.Remove(id + "|" + key); else S.HiddenRows[id + "|" + key] = !v;
                 Changed();
             });
         }

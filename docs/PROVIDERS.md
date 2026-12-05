@@ -49,7 +49,7 @@ Claude, ChatGPT/Codex and GitHub Copilot need custom sign-in flows and stay in c
 | `notes` | Extra lines under the bars, see below. |
 | `keepLast` | `{ "when", "unless" }`, for a service that leaves its limits out while nothing is being used: when a matching answer has no rows, the last one that had them, for the same credential, is shown as a cached reading of its own time, each row until its reset (rows with a `period` are not kept). |
 | `private` | Names of top-level fields of the answer to hide in the saved raw copy, such as a key or an e-mail address the service repeats there. |
-| `offPeak` | The weekly hours in which the service charges less, shown in local time on the card and the taskbar, see below. |
+| `offPeak` | The weekly hours in which the service charges less, shown in local time on the card once turned on in Settings, see below. |
 | `freeModels` | A request (`url`, `headers`, `interval` in minutes, default 360; `{token}` is filled as in `request`) for the service's model list, see below. With a `request`, the list is read only while that request succeeds. Without one, it is read whenever the key it names is available, so a service without a usage endpoint can still list its models. Such a service is a **model catalogue**: it has nothing to show on the taskbar, in the panel or on the widget, so it appears only in Settings, under *Model catalogues for AI apps*. It stays off until the user turns it on, even when its key is found, and its models reach AI apps through MCP. |
 | `i18n` | Translations of your texts: `{ "it": { "English text": "Testo italiano" } }`. Languages: `it`, `es`, `fr`, `de`, `pt`. |
 
@@ -100,7 +100,7 @@ In `url`, `headers` and `body` you can use `{token}`, `{jwt.claim}` (a claim of 
 | `note` | Optional English text for what the windows cannot say, such as holidays; translatable in `i18n`. |
 | `windows` | The off-peak hours. `days` lists `mon` to `sun` (all seven when omitted or `"all"`); `start` goes from `00:00` to `23:59` and `end` from `00:00` to `24:00`. The start is included and the end is not. An `end` not after `start` (including equal `start` and `end`, which spans all 24 hours) runs past midnight into the next day. |
 
-While it is off-peak the card shows a badge and the taskbar pill a green dot. The card lists the week converted to the PC's time zone, at the current offset, and says when the price next changes. A schedule with a time zone, day or time that cannot be read is ignored as a whole. State only hours the service documents.
+Off-peak hours are off by default: once *Off-peak hours* is turned on for the service in Settings → Services, the card shows a badge while it is off-peak, lists the week converted to the PC's time zone, at the current offset, and says when the price next changes. A schedule with a time zone, day or time that cannot be read is ignored as a whole. State only hours the service documents.
 
 ### Paths
 

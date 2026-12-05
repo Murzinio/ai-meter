@@ -20,6 +20,12 @@ namespace AIMeter
         /// <summary>Check whether a service card row is hidden in Settings.</summary>
         private static bool RowHidden(string providerId, string key) { return Settings.Current != null && Settings.Current.RowHidden(providerId, key); }
 
+        /// <summary>Off-peak hours are shown on a card only once the user turns them on for the service.</summary>
+        private static bool OffPeakShown(ProviderState p)
+        {
+            return p.OffPeak != null && Settings.Current != null && !Settings.Current.RowHidden(p.Id, "*offpeak", true);
+        }
+
         /// <summary>Build a limit row with its label and reset, remaining value, and optional bar.</summary>
         public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand)
         {
@@ -193,30 +199,34 @@ namespace AIMeter
             head.Children.Add(count);
 
             var title = new DockPanel { VerticalAlignment = VerticalAlignment.Center, LastChildFill = true };
-            if (p.OffPeak != null && p.OffPeak.Active)
+            if (OffPeakShown(p) && p.OffPeak.Active)
             {
                 // Dock the off-peak badge first so a long service name or plan badge never clips it.
                 var offPeak = OffPeakBadge(p.OffPeak);
                 DockPanel.SetDock(offPeak, Dock.Right);
                 title.Children.Add(offPeak);
             }
+            // The service's name comes first and keeps its room; a long plan badge is the one shortened.
             var identity = new DockPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, LastChildFill = true };
+            var name = Text(p.Name, 14, "Text", FontWeights.SemiBold);
+            name.FontFamily = Theme.DisplayFont;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            DockPanel.SetDock(name, Dock.Left);
+            identity.Children.Add(name);
             string plan = PlanLabel(p.Plan);
             if (plan != null)
             {
-                var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 96 };
+                var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 96 };
                 badge.SetResourceReference(Border.BackgroundProperty, "Track");
                 var planText = Text(plan, 10, "Text2", FontWeights.Bold);
                 planText.TextTrimming = TextTrimming.CharacterEllipsis;
                 badge.Child = planText;
                 badge.ToolTip = plan;
-                DockPanel.SetDock(badge, Dock.Right);
+                // Too narrow to show a letter of the plan, the badge would be an empty sliver: hide it without
+                // changing the layout, so that hiding it never triggers another layout pass.
+                badge.SizeChanged += (o, e) => badge.Opacity = e.NewSize.Width < 28 ? 0 : 1;
                 identity.Children.Add(badge);
             }
-            var name = Text(p.Name, 14, "Text", FontWeights.SemiBold);
-            name.FontFamily = Theme.DisplayFont;
-            name.TextTrimming = TextTrimming.CharacterEllipsis;
-            identity.Children.Add(name);
             title.Children.Add(identity);
             head.Children.Add(title);
             return head;
@@ -248,7 +258,7 @@ namespace AIMeter
         private static void AddOffPeak(StackPanel stack, ProviderState p)
         {
             var status = p.OffPeak;
-            if (status == null || RowHidden(p.Id, "*offpeak")) return;
+            if (!OffPeakShown(p)) return;
             var box = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Background = Brushes.Transparent };
             var head = new DockPanel();
             if (status.Active)

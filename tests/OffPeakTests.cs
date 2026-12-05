@@ -24,7 +24,7 @@ namespace AIMeter
             test("The next off-peak change runs on past midnight and from Sunday into Monday", NextChange);
             test("Source-zone daylight saving transitions report the exact UTC change", SourceDst);
             test("Crossing an off-peak boundary or changing its schedule redraws the surfaces", Signature);
-            test("The card, the pill and the tooltip mark a service only while it is off-peak", Surfaces);
+            test("Off-peak hours show on the card only once turned on, and never in the pill or its tooltip", Surfaces);
             test("A tight header never clips the off-peak badge", HeaderLayout);
             test("Every supported language words the off-peak hours", Translations);
         }
@@ -219,20 +219,35 @@ namespace AIMeter
             {
                 var status = schedule.Evaluate(active ? At(7, 5) : At(7, 2), TimeZoneInfo.Utc);
                 var p = Service(status);
-                var card = Texts(Ui.ProviderCard(p, false, () => { }, s => { }));
-                Assert(card.Contains("Off-peak") == active, "The header badge does not follow off-peak pricing.");
-                Assert(card.Contains(status.SummaryLine()) && status.LocalLines.All(card.Contains), "The card lacks the off-peak hours.");
-                Assert(card.Contains(schedule.Note), "The card hides the off-peak note.");
+                var hidden = Texts(Ui.ProviderCard(p, false, () => { }, s => { }));
+                Assert(!hidden.Any(t => t.StartsWith("Off-peak", StringComparison.Ordinal)), "Off-peak hours show on the card before they are turned on.");
 
-                var snapshot = new Snapshot { Taken = DateTime.Now };
-                snapshot.Providers.Add(p);
-                var item = (StackPanel)Ui.PillRow(snapshot, "5h", true).Children[0];
-                var logo = (Grid)item.Children[0];
-                Assert(logo.Children.OfType<Border>().Count(b => b.VerticalAlignment == VerticalAlignment.Bottom) == (active ? 1 : 0), "The pill dot does not follow off-peak pricing.");
-                Assert(Ui.Summary(snapshot).EndsWith(" · Off-peak", StringComparison.Ordinal) == active, "The tooltip does not follow off-peak pricing: " + Ui.Summary(snapshot));
+                ShowOffPeak(p.Id, () =>
+                {
+                    var card = Texts(Ui.ProviderCard(p, false, () => { }, s => { }));
+                    Assert(card.Contains("Off-peak") == active, "The header badge does not follow off-peak pricing.");
+                    Assert(card.Contains(status.SummaryLine()) && status.LocalLines.All(card.Contains), "The card lacks the off-peak hours.");
+                    Assert(card.Contains(schedule.Note), "The card hides the off-peak note.");
+
+                    // The pill stays as it is: no dot, no word in its tooltip.
+                    var snapshot = new Snapshot { Taken = DateTime.Now };
+                    snapshot.Providers.Add(p);
+                    var item = (StackPanel)Ui.PillRow(snapshot, "5h", true).Children[0];
+                    var logo = (Grid)item.Children[0];
+                    Assert(!logo.Children.OfType<Border>().Any(b => b.VerticalAlignment == VerticalAlignment.Bottom), "The pill marks off-peak pricing.");
+                    Assert(!Ui.Summary(snapshot).Contains("Off-peak"), "The tooltip marks off-peak pricing: " + Ui.Summary(snapshot));
+                });
             }
             var plain = Texts(Ui.ProviderCard(Service(null), false, () => { }, s => { }));
             Assert(!plain.Any(t => t.StartsWith("Off-peak", StringComparison.Ordinal)), "A service without off-peak hours mentions them.");
+        }
+
+        /// <summary>Run with a service's off-peak hours turned on in Settings, as the user would.</summary>
+        private static void ShowOffPeak(string id, Action run)
+        {
+            Settings.Current.HiddenRows[id + "|*offpeak"] = false;
+            try { run(); }
+            finally { Settings.Current.HiddenRows.Remove(id + "|*offpeak"); }
         }
 
         private static void HeaderLayout()
@@ -249,6 +264,7 @@ namespace AIMeter
                 p.Usage.Windows.Add(new UsageWindow { Label = "5-hour quota", Short = UsageWindow.ShortFiveHours, Used = 20 });
                 p.Sessions.Add(new Session { Kind = "CLI", Title = "Work", Status = "busy", Updated = DateTime.Now });
                 foreach (double width in new[] { 280.0, 304.0 })
+                    ShowOffPeak(p.Id, () =>
                 {
                     var card = Ui.ProviderCard(p, false, () => { }, s => { });
                     card.Measure(new Size(width, 400));
@@ -258,7 +274,7 @@ namespace AIMeter
                     Point pos = badge.TranslatePoint(new Point(0, 0), card);
                     Assert(pos.X >= 0 && pos.X + badge.ActualWidth <= width + 0.5,
                         "Off-peak badge clipped at width " + width + ": x=" + pos.X + ", w=" + badge.ActualWidth);
-                }
+                });
             }
             finally { L.Init("en"); }
         }
