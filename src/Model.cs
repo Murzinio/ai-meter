@@ -119,6 +119,7 @@ namespace AIMeter
     {
         public List<UsageWindow> Windows = new List<UsageWindow>();
         public string Source;     // "live", "cache", "log"
+        public bool Idle;          // The answer left limits out because nothing is being used ("keepLast").
         public DateTime At;       // Time the data was collected.
         public string Identity;   // Opaque credential identity for forecast and alert isolation.
         /// <summary>Weekly usage breakdown, such as Claude Code versus Cowork.</summary>
@@ -172,7 +173,7 @@ namespace AIMeter
         /// <summary>Return the same data marked as cached.</summary>
         public Usage AsCache()
         {
-            return new Usage { Windows = Windows, Source = "cache", At = At, Identity = Identity, Breakdown = Breakdown, CreditsNote = CreditsNote, ExtraActive = ExtraActive, CreditsAvailable = CreditsAvailable, SignIn = SignIn, SpendNote = SpendNote, TodayModels = TodayModels };
+            return new Usage { Windows = Windows, Idle = Idle, Source = "cache", At = At, Identity = Identity, Breakdown = Breakdown, CreditsNote = CreditsNote, ExtraActive = ExtraActive, CreditsAvailable = CreditsAvailable, SignIn = SignIn, SpendNote = SpendNote, TodayModels = TodayModels };
         }
     }
 

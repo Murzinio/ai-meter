@@ -1,0 +1,78 @@
+{
+  "id": "muse",
+  "name": "Muse Code",
+  "monogram": "MC",
+  "description": "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.",
+  "color": { "light": "#0066FF", "dark": "#66A3FF" },
+  "detect": { "paths": ["~/.config/muse/auth.json"], "commands": ["muse"] },
+  "auth": {
+    "type": "file",
+    "path": "~/.config/muse/auth.json",
+    "field": "providers.meta.access_token",
+    "label": "Muse CLI sign-in",
+    "about": "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.",
+    "notice": "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again."
+  },
+  "request": {
+    "url": "https://api.meta.ai/muse-code/key",
+    "method": "POST",
+    "headers": { "Authorization": "Bearer {token}", "Content-Type": "application/json", "Accept": "application/json" },
+    "body": "{}",
+    "interval": 5
+  },
+  "private": ["api_key", "user_email", "user_full_name", "user_avatar_url", "payment_method", "action_url"],
+  "plan": "subs_tier_name",
+  "limits": [
+    { "label": "5-hour quota", "short": "5h", "percent": "subs_usage.window.used_percent", "resets": "subs_usage.window.resets_at" },
+    { "label": "Weekly quota", "short": "7d", "percent": "subs_usage.weekly.used_percent", "resets": "subs_usage.weekly.resets_at" }
+  ],
+  "keepLast": { "when": "is_subs_active" },
+  "notes": [ { "text": "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.", "when": "is_subs_active", "unless": "subs_usage" } ],
+  "i18n": {
+    "it": {
+      "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.": "Quote di 5 ore e settimanali del tuo abbonamento Muse Code, lette dall'accesso della CLI Muse.",
+      "5-hour quota": "Quota di 5 ore",
+      "Weekly quota": "Quota settimanale",
+      "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again.": "Accedi con 'muse login'. Se la scheda lo chiede ancora, imposta TBH_CREDENTIAL_BACKEND=file e accedi di nuovo.",
+      "Muse CLI sign-in": "Accesso della CLI Muse",
+      "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.": "Usa l'accesso della CLI Muse salvato da 'muse login'. Meta non offre dati di utilizzo per le chiavi API, quindi non c'è alcuna chiave da aggiungere.",
+      "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.": "Nessun dato sulle 5 ore per ora: Meta invia la quota solo mentre la finestra di 5 ore è attiva."
+    },
+    "es": {
+      "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.": "Cuotas de 5 horas y semanales de tu suscripción Muse Code, leídas desde el inicio de sesión de la CLI Muse.",
+      "5-hour quota": "Cuota de 5 horas",
+      "Weekly quota": "Cuota semanal",
+      "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again.": "Inicia sesión con 'muse login'. Si la tarjeta lo sigue pidiendo, define TBH_CREDENTIAL_BACKEND=file y vuelve a iniciar sesión.",
+      "Muse CLI sign-in": "Inicio de sesión de la CLI Muse",
+      "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.": "Usa el inicio de sesión de la CLI Muse guardado por 'muse login'. Meta no ofrece datos de uso para claves API, así que no hay ninguna clave que añadir.",
+      "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.": "Sin dato de 5 horas por ahora: Meta solo envía la cuota mientras su ventana de 5 horas está activa."
+    },
+    "fr": {
+      "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.": "Quotas de 5 heures et hebdomadaires de votre abonnement Muse Code, lus depuis la connexion de la CLI Muse.",
+      "5-hour quota": "Quota de 5 heures",
+      "Weekly quota": "Quota hebdomadaire",
+      "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again.": "Connectez-vous avec 'muse login'. Si la carte le demande encore, définissez TBH_CREDENTIAL_BACKEND=file et reconnectez-vous.",
+      "Muse CLI sign-in": "Connexion de la CLI Muse",
+      "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.": "Utilise la connexion de la CLI Muse enregistrée par 'muse login'. Meta ne fournit aucune donnée d'utilisation pour les clés API : il n'y a donc pas de clé à ajouter.",
+      "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.": "Pas de chiffre sur 5 heures pour l'instant : Meta n'envoie le quota que pendant que sa fenêtre de 5 heures est active."
+    },
+    "de": {
+      "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.": "5-Stunden- und Wochen-Kontingente deines Muse-Code-Abos, gelesen aus der Muse-CLI-Anmeldung.",
+      "5-hour quota": "5-Stunden-Kontingent",
+      "Weekly quota": "Wochenkontingent",
+      "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again.": "Melde dich mit 'muse login' an. Fragt die Karte weiterhin, setze TBH_CREDENTIAL_BACKEND=file und melde dich erneut an.",
+      "Muse CLI sign-in": "Muse-CLI-Anmeldung",
+      "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.": "Verwendet die von 'muse login' gespeicherte Anmeldung der Muse CLI. Meta liefert für API-Schlüssel keine Nutzungsdaten, daher gibt es keinen Schlüssel hinzuzufügen.",
+      "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.": "Derzeit kein 5-Stunden-Wert: Meta sendet das Kontingent nur, während das 5-Stunden-Fenster aktiv ist."
+    },
+    "pt": {
+      "5-hour and weekly quotas of your Muse Code subscription, read from the Muse CLI sign-in.": "Quotas de 5 horas e semanais da tua subscrição Muse Code, lidas a partir do início de sessão da CLI Muse.",
+      "5-hour quota": "Quota de 5 horas",
+      "Weekly quota": "Quota semanal",
+      "Sign in with 'muse login'. If the card still asks, set TBH_CREDENTIAL_BACKEND=file and sign in again.": "Inicia sessão com 'muse login'. Se o cartão continuar a pedir, define TBH_CREDENTIAL_BACKEND=file e inicia sessão novamente.",
+      "Muse CLI sign-in": "Início de sessão da CLI Muse",
+      "Uses the Muse CLI sign-in saved by 'muse login'. Meta offers no usage data for API keys, so there is no key to add.": "Usa o início de sessão da CLI Muse guardado por 'muse login'. A Meta não fornece dados de utilização para chaves de API, por isso não há chave para adicionar.",
+      "No 5-hour figure right now: Meta sends the quota only while its 5-hour window is active.": "Sem valor de 5 horas neste momento: a Meta só envia a quota enquanto a janela de 5 horas está ativa."
+    }
+  }
+}

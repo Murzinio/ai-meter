@@ -56,6 +56,8 @@ namespace AIMeter
             FetchFreeModels(p, req != null);
             st.Catalogue = WithRates(catalogue, DateTime.Now);
             st.Plan = plan;
+            // Rows kept from an earlier answer end at their reset, whether or not another answer has arrived since.
+            if (live != null && live.Idle) live.Windows.RemoveAll(w => !(w.ResetsAt > DateTime.Now));
             if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             if (problem != null && live == null)
             {
@@ -249,8 +251,74 @@ namespace AIMeter
         /// <summary>Keep a raw response beside the settings for diagnostics and definition authors.</summary>
         private void SaveRaw(string suffix, string text)
         {
+            text = WithoutPrivate(text);
+            if (text == null) return;
             try { File.WriteAllText(Path.Combine(Settings.Folder, D.Id + suffix), text, new UTF8Encoding(false)); }
             catch (IOException) { }
+        }
+
+        /// <summary>
+        /// The answer with the top-level fields the definition names in "private" hidden: services that repeat a key,
+        /// a name or an e-mail address in their usage answer. Null, so that nothing is written, when it cannot be read.
+        /// </summary>
+        private string WithoutPrivate(string text)
+        {
+            var names = ServiceDefinition.Strings(D.Raw, "private").ToList();
+            if (names.Count == 0) return text;
+            try
+            {
+                var answer = Json.ParseAny(text) as Dictionary<string, object>;
+                if (answer == null) return null;
+                foreach (var name in names.Where(answer.ContainsKey).ToList()) answer[name] = "(hidden)";
+                return Json.Serialize(answer);
+            }
+            catch (ArgumentException) { return null; }           // Not JSON.
+            catch (InvalidOperationException) { return null; }   // Not JSON.
+        }
+
+        /// <summary>
+        /// "keepLast", for a service that leaves its limits out of the answer while nothing is being used: the last
+        /// answer that had them is kept on disk, for the same credential, and stands as a cached reading of its own
+        /// time until each row's reset. A row whose reset has passed, or that has none, is dropped: its value is then
+        /// unknown, as is that of a row with a "period", whose reset is not part of the answer. Only an answer
+        /// matching the block's "when" and "unless" is completed this way. Either way the reading is marked idle, so
+        /// that the rows it lacks are not taken for limits the service no longer has.
+        /// </summary>
+        private Usage KeepLast(object doc, string text, Usage current, string scope, DateTime now)
+        {
+            var spec = Json.Obj(D.Raw, "keepLast");
+            if (spec == null || !Applies(doc, spec)) return current;
+            string path = Path.Combine(Settings.Folder, D.Id + "-last-limits.json");
+            try
+            {
+                if (current != null && current.Windows.Count > 0)
+                {
+                    string answer = WithoutPrivate(text);
+                    if (answer != null)
+                        File.WriteAllText(path, Json.Serialize(new Dictionary<string, object>
+                        {
+                            { "scope", scope }, { "at", now.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture) }, { "answer", answer },
+                        }), new UTF8Encoding(false));
+                    return current;
+                }
+                if (current != null) current.Idle = true;
+                if (!File.Exists(path)) return current;
+                var saved = Json.Parse(File.ReadAllText(path));
+                var at = JPath.Date(JPath.Get(saved, "at"));
+                if (saved == null || at == null || Json.Str(saved, "scope") != scope) return current;
+                var limits = Json.Items(D.Raw, "limits").Where(l => Json.Str(l, "period") == null).ToArray();
+                var old = Map(Json.ParseAny(Json.Str(saved, "answer")), new Dictionary<string, object> { { "limits", limits } });
+                var kept = old == null ? new List<UsageWindow>() : old.Windows.Where(w => w.ResetsAt > now).ToList();
+                if (kept.Count == 0) return current;
+                var reading = new Usage { Source = "cache", At = at.Value, Idle = true, CreditsNote = current == null ? null : current.CreditsNote };
+                reading.Windows.AddRange(kept);
+                return reading;
+            }
+            catch (IOException) { /* The kept reading is a convenience: without it the answer stands as it is. */ }
+            catch (UnauthorizedAccessException) { /* Likewise. */ }
+            catch (ArgumentException) { /* A damaged file is replaced by the next answer with limits. */ }
+            catch (InvalidOperationException) { /* Likewise. */ }
+            return current;
         }
 
         /// <summary>Whether the service refused the credential (401 or 403).</summary>
@@ -371,7 +439,9 @@ namespace AIMeter
                 }
                 plan = JPath.Str(JPath.Get(doc, Json.Str(D.Raw, "plan")));
                 if (Json.Str(D.Raw, "plan") == null) plan = null;
-                live = Map(doc, D.Raw);
+                // The badge sits beside the service's name: a plan that repeats it ("Muse Code Everyday Usage") would not fit.
+                if (plan != null && plan.StartsWith(D.Name + " ", StringComparison.OrdinalIgnoreCase)) plan = plan.Substring(D.Name.Length + 1);
+                live = KeepLast(doc, text, Map(doc, D.Raw), scope, DateTime.Now);
                 usageDoc = live != null ? doc : null;
                 if (live != null) live.Identity = credentialScope;
                 problem = live == null ? "The service answered without usage data" : null;
