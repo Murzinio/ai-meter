@@ -58,6 +58,7 @@ namespace AIMeter
             st.Plan = plan;
             // Rows kept from an earlier answer end at their reset, whether or not another answer has arrived since.
             if (live != null && live.Idle) live.Windows.RemoveAll(w => !(w.ResetsAt > DateTime.Now));
+            if (D.OffPeak != null) st.OffPeak = D.OffPeak.Evaluate(DateTime.UtcNow, TimeZoneInfo.Local);
             if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             if (problem != null && live == null)
             {

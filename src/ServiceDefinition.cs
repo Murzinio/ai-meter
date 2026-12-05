@@ -24,6 +24,7 @@ namespace AIMeter
         public string Id, Name, Description, Monogram, Origin;
         public uint ColourLight = 0xFF5B5FC7, ColourDark = 0xFFA9ACF5;
         public Dictionary<string, object> Raw;
+        public OffPeakSchedule OffPeak;   // Weekly off-peak pricing hours ("offPeak"); null when not stated.
 
         public Dictionary<string, object> Auth { get { return Json.Obj(Raw, "auth"); } }
         public string AuthType { get { return Json.Str(Auth, "type") ?? "none"; } }
@@ -53,6 +54,7 @@ namespace AIMeter
             uint c;
             if (ParseColour(Json.Str(colour, "light"), out c)) def.ColourLight = c;
             if (ParseColour(Json.Str(colour, "dark"), out c)) def.ColourDark = c;
+            def.OffPeak = OffPeakSchedule.Parse(Json.Obj(d, "offPeak"));
             // Register translations supplied by the definition.
             var i18n = Json.Obj(d, "i18n");
             if (i18n != null)

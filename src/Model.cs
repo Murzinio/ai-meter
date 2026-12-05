@@ -227,6 +227,7 @@ namespace AIMeter
         /// </summary>
         public long WslOutside { get { return WslTouched > 0 && WslHeld > 0 ? Math.Max(0, WslTouched - WslHeld) : 0; } }
         public Tip Tip;           // Active tip, evaluated for each snapshot.
+        public OffPeakStatus OffPeak;   // Off-peak pricing, for services whose definition states its hours.
         /// <summary>Lists models only, with no readable usage or limits (ServiceDefinition.CatalogueOnly): for AI apps, not for surfaces.</summary>
         public bool CatalogueOnly;
 
@@ -329,6 +330,11 @@ namespace AIMeter
             foreach (var p in Providers)
             {
                 sb.Append('|').Append(p.Id).Append(p.Running).Append(p.Plan).Append(p.Notice).Append(p.NeedsLogin).Append(p.Tip != null ? p.Tip.Line : "");
+                if (p.OffPeak != null)
+                {
+                    sb.Append(p.OffPeak.Active ? '1' : '0').Append(p.OffPeak.SummaryLine());
+                    foreach (var line in p.OffPeak.LocalLines) sb.Append('\x1f').Append(line);
+                }
                 if (p.Usage != null)
                 {
                     sb.Append(p.Usage.Source);

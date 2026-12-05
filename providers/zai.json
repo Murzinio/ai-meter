@@ -49,8 +49,18 @@
       "limit": "data.limits[type=TIME_LIMIT].usage"
     }
   ],
+  "offPeak": {
+    "discount": "50% fewer model credits",
+    "timezone": "UTC",
+    "windows": [
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "00:00", "end": "06:00" },
+      { "days": ["mon", "tue", "wed", "thu", "fri"], "start": "10:00", "end": "24:00" },
+      { "days": ["sat", "sun"], "start": "00:00", "end": "24:00" }
+    ]
+  },
   "i18n": {
     "it": {
+      "50% fewer model credits": "50% di crediti modello in meno",
       "5-hour, weekly and MCP quotas of your Z.ai GLM Coding Plan.": "Quote di 5 ore, settimanale e MCP del tuo Z.ai GLM Coding Plan.",
       "5-hour quota": "Quota di 5 ore",
       "Weekly quota": "Quota settimanale",
@@ -58,6 +68,7 @@
       "Add the API key of your GLM Coding Plan (Z.ai console \u2192 API Keys).": "Aggiungi la chiave API del tuo GLM Coding Plan (console Z.ai \u2192 API Keys)."
     },
     "es": {
+      "50% fewer model credits": "50% menos cr\u00e9ditos de modelo",
       "5-hour, weekly and MCP quotas of your Z.ai GLM Coding Plan.": "Cuotas de 5 horas, semanales y de MCP de tu Z.ai GLM Coding Plan.",
       "5-hour quota": "Cuota de 5 horas",
       "Weekly quota": "Cuota semanal",
@@ -65,6 +76,7 @@
       "Add the API key of your GLM Coding Plan (Z.ai console \u2192 API Keys).": "A\u00f1ade la clave API de tu GLM Coding Plan (consola de Z.ai \u2192 API Keys)."
     },
     "fr": {
+      "50% fewer model credits": "50\u00a0% de cr\u00e9dits mod\u00e8le en moins",
       "5-hour, weekly and MCP quotas of your Z.ai GLM Coding Plan.": "Quotas de 5 heures, hebdomadaires et MCP de votre Z.ai GLM Coding Plan.",
       "5-hour quota": "Quota de 5 heures",
       "Weekly quota": "Quota hebdomadaire",
@@ -72,6 +84,7 @@
       "Add the API key of your GLM Coding Plan (Z.ai console \u2192 API Keys).": "Ajoutez la cl\u00e9 API de votre GLM Coding Plan (console Z.ai \u2192 API Keys)."
     },
     "de": {
+      "50% fewer model credits": "50\u00a0% weniger Modell-Credits",
       "5-hour, weekly and MCP quotas of your Z.ai GLM Coding Plan.": "5-Stunden-, Wochen- und MCP-Kontingente deines Z.ai-GLM-Coding-Plans.",
       "5-hour quota": "5-Stunden-Kontingent",
       "Weekly quota": "Wochenkontingent",
@@ -79,6 +92,7 @@
       "Add the API key of your GLM Coding Plan (Z.ai console \u2192 API Keys).": "F\u00fcge den API-Schl\u00fcssel deines GLM Coding Plans hinzu (Z.ai-Konsole \u2192 API Keys)."
     },
     "pt": {
+      "50% fewer model credits": "50% menos cr\u00e9ditos de modelo",
       "5-hour, weekly and MCP quotas of your Z.ai GLM Coding Plan.": "Quotas de 5 horas, semanais e MCP do teu Z.ai GLM Coding Plan.",
       "5-hour quota": "Quota de 5 horas",
       "Weekly quota": "Quota semanal",

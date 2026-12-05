@@ -74,10 +74,16 @@ namespace AIMeter
         /// <summary>Hidden service-card rows keyed by limit identity, *spend or *models.</summary>
         public System.Collections.Generic.Dictionary<string, bool> HiddenRows { get; set; }
 
-        internal bool RowHidden(string providerId, string key)
+        internal bool RowHidden(string providerId, string key) { return RowHidden(providerId, key, false); }
+
+        /// <summary>
+        /// Whether a card row is hidden; <paramref name="hiddenByDefault"/> is for rows a card shows only once the user
+        /// turns them on, whose choice is then stored as false.
+        /// </summary>
+        internal bool RowHidden(string providerId, string key, bool hiddenByDefault)
         {
             bool h;
-            return HiddenRows != null && HiddenRows.TryGetValue(providerId + "|" + key, out h) && h;
+            return HiddenRows != null && HiddenRows.TryGetValue(providerId + "|" + key, out h) ? h : hiddenByDefault;
         }
 
         /// <summary>Credit-service budgets keyed by id, stored as amount|period.</summary>

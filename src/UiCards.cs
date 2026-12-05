@@ -20,6 +20,12 @@ namespace AIMeter
         /// <summary>Check whether a service card row is hidden in Settings.</summary>
         private static bool RowHidden(string providerId, string key) { return Settings.Current != null && Settings.Current.RowHidden(providerId, key); }
 
+        /// <summary>Off-peak hours are shown on a card only once the user turns them on for the service.</summary>
+        private static bool OffPeakShown(ProviderState p)
+        {
+            return p.OffPeak != null && Settings.Current != null && !Settings.Current.RowHidden(p.Id, "*offpeak", true);
+        }
+
         /// <summary>Build a limit row with its label and reset, remaining value, and optional bar.</summary>
         public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand)
         {
@@ -158,6 +164,7 @@ namespace AIMeter
             stack.Children.Add(limits);
 
             AddUsageNotes(stack, p);
+            AddOffPeak(stack, p);
             AddFreeModels(stack, p, isOpen == null || isOpen("free"), toggleOpen == null ? null : (Action)(() => toggleOpen("free")));
             AddTipAndNotice(stack, p, brand, login);
             if (expanded && p.Sessions.Count > 0) AddSessions(stack, p, brand, sessionsOpen, toggleSessions);
@@ -191,20 +198,95 @@ namespace AIMeter
             DockPanel.SetDock(count, Dock.Right);
             head.Children.Add(count);
 
-            var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+            var title = new DockPanel { VerticalAlignment = VerticalAlignment.Center, LastChildFill = true };
+            if (OffPeakShown(p) && p.OffPeak.Active)
+            {
+                // Dock the off-peak badge first so a long service name or plan badge never clips it.
+                var offPeak = OffPeakBadge(p.OffPeak);
+                DockPanel.SetDock(offPeak, Dock.Right);
+                title.Children.Add(offPeak);
+            }
+            // The service's name comes first and keeps its room; a long plan badge is the one shortened.
+            var identity = new DockPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, LastChildFill = true };
             var name = Text(p.Name, 14, "Text", FontWeights.SemiBold);
             name.FontFamily = Theme.DisplayFont;
-            title.Children.Add(name);
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            DockPanel.SetDock(name, Dock.Left);
+            identity.Children.Add(name);
             string plan = PlanLabel(p.Plan);
             if (plan != null)
             {
-                var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 96 };
                 badge.SetResourceReference(Border.BackgroundProperty, "Track");
-                badge.Child = Text(plan, 10, "Text2", FontWeights.Bold);
-                title.Children.Add(badge);
+                var planText = Text(plan, 10, "Text2", FontWeights.Bold);
+                planText.TextTrimming = TextTrimming.CharacterEllipsis;
+                badge.Child = planText;
+                badge.ToolTip = plan;
+                // Too narrow to show a letter of the plan, the badge would be an empty sliver: hide it without
+                // changing the layout, so that hiding it never triggers another layout pass.
+                badge.SizeChanged += (o, e) => badge.Opacity = e.NewSize.Width < 28 ? 0 : 1;
+                identity.Children.Add(badge);
             }
+            title.Children.Add(identity);
             head.Children.Add(title);
             return head;
+        }
+
+        /// <summary>The header badge shown while a service charges its off-peak price.</summary>
+        private static Border OffPeakBadge(OffPeakStatus status)
+        {
+            var badge = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 6, 1), Margin = new Thickness(6, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            badge.SetResourceReference(Border.BackgroundProperty, "Track");
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var dot = OffPeakDot();
+            dot.Margin = new Thickness(0, 0, 4, 0);
+            row.Children.Add(dot);
+            row.Children.Add(Text(L.T("Off-peak"), 10, "Success", FontWeights.Bold));
+            badge.Child = row;
+            badge.ToolTip = status.Details();
+            return badge;
+        }
+
+        private static Border OffPeakDot()
+        {
+            var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(Border.BackgroundProperty, "Success");
+            return dot;
+        }
+
+        /// <summary>Whether a service is off-peak now, when that changes, and its off-peak hours in local time.</summary>
+        private static void AddOffPeak(StackPanel stack, ProviderState p)
+        {
+            var status = p.OffPeak;
+            if (!OffPeakShown(p)) return;
+            var box = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Background = Brushes.Transparent };
+            var head = new DockPanel();
+            if (status.Active)
+            {
+                var dot = OffPeakDot();
+                dot.Margin = new Thickness(0, 0, 6, 0);
+                DockPanel.SetDock(dot, Dock.Left);
+                head.Children.Add(dot);
+            }
+            head.Children.Add(WrappedText(status.SummaryLine(), 11.5, status.Active ? "Success" : "Text3"));
+            box.Children.Add(head);
+            foreach (var line in status.LocalLines) box.Children.Add(WrappedText(line, 11.5, "Text3"));
+            if (!string.IsNullOrEmpty(status.Note))
+            {
+                var note = WrappedText(L.T(status.Note), 11, "Text3");
+                note.Margin = new Thickness(0, 2, 0, 0);
+                box.Children.Add(note);
+                box.ToolTip = L.T(status.Note);
+            }
+            stack.Children.Add(box);
+        }
+
+        private static TextBlock WrappedText(string text, double size, string brush)
+        {
+            var t = Text(text, size, brush);
+            t.TextWrapping = TextWrapping.Wrap;
+            t.TextTrimming = TextTrimming.None;
+            return t;
         }
 
         /// <summary>Cached-data marker, weekly breakdown, extra credits, period spending and today's models.</summary>
