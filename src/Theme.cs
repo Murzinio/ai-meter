@@ -86,11 +86,30 @@ namespace AIMeter
             return def == null ? (uint?)null : (dark ? def.ColourDark : def.ColourLight);
         }
 
-        /// <summary>Whether a brand colour is light enough that white monogram letters would wash out.</summary>
+        /// <summary>WCAG relative luminance for an sRGB colour.</summary>
+        internal static double RelativeLuminance(Color c)
+        {
+            Func<byte, double> ch = v =>
+            {
+                double s = v / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * ch(c.R) + 0.7152 * ch(c.G) + 0.0722 * ch(c.B);
+        }
+
+        /// <summary>WCAG contrast ratio between two colours.</summary>
+        internal static double ContrastRatio(Color a, Color b)
+        {
+            double l1 = RelativeLuminance(a), l2 = RelativeLuminance(b);
+            if (l1 < l2) { double t = l1; l1 = l2; l2 = t; }
+            return (l1 + 0.05) / (l2 + 0.05);
+        }
+
+        /// <summary>Whether dark monogram letters (#161616) beat white on this brand colour.</summary>
         internal static bool IsLight(uint argb)
         {
-            byte r = (byte)(argb >> 16), g = (byte)(argb >> 8), b = (byte)argb;
-            return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 > 0.75;
+            Color bg = C(argb);
+            return ContrastRatio(bg, Color.FromRgb(0x16, 0x16, 0x16)) > ContrastRatio(bg, Colors.White);
         }
 
         public static ResourceDictionary BuildPalette(bool dark)
