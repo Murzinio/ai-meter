@@ -119,6 +119,11 @@ namespace AIMeter
             catch (Exception) { return null; }
         }
 
+        private static readonly Brush ModalDarkFg = Freeze(Color.FromRgb(0x08, 0x3D, 0x22));
+        private static readonly Brush DarkMonogramFg = Freeze(Color.FromRgb(0x16, 0x16, 0x16));
+
+        private static Brush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
         /// <summary>
         /// Draw the service's letters on its brand colour, used whenever no image is available (for example when
         /// the Claude app is not installed, or a bundled logo cannot be read). An id without a brand colour in the palette gets a neutral
@@ -128,11 +133,13 @@ namespace AIMeter
         {
             string text = MonogramText(id);
             var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.24), VerticalAlignment = VerticalAlignment.Center };
-            bool hasBrand = new[] { "claude", "openai", "copilot", "antigravity", "grok", "modal" }.Contains(id) || Definitions.Get(id) != null;
-            if (hasBrand) b.SetResourceReference(Border.BackgroundProperty, BrandBrush(id));
+            uint? brandArgb = Theme.BrandArgb(id, dark);
+            if (brandArgb.HasValue) b.SetResourceReference(Border.BackgroundProperty, BrandBrush(id));
             else b.Background = Brushes.SlateGray;
-            // Modal's dark-theme brand green (#7FEE9F) is light enough that white letters would wash out.
-            Brush fg = id == "modal" && dark ? new SolidColorBrush(Color.FromRgb(0x08, 0x3D, 0x22)) : Brushes.White;
+            // Light brand surfaces (such as Modal's #7FEE9F and Grok's dark-mode #E5E5E5) wash out white letters.
+            Brush fg = id == "modal" && dark ? ModalDarkFg
+                : brandArgb.HasValue && Theme.IsLight(brandArgb.Value) ? DarkMonogramFg
+                : Brushes.White;
             b.Child = new TextBlock
             {
                 Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 1 ? 0.44 : 0.58),
@@ -221,6 +228,6 @@ namespace AIMeter
             return null;
         }
 
-        public static string BrandBrush(string id) { return id == "openai" ? "OpenAI" : id == "copilot" ? "Copilot" : id == "claude" ? "Claude" : id == "antigravity" ? "Antigravity" : id == "grok" ? "Grok" : id == "modal" ? "Modal" : "Brand." + id; }
+        public static string BrandBrush(string id) { return Theme.BrandKey(id); }
     }
 }
