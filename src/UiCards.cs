@@ -454,6 +454,20 @@ namespace AIMeter
                 note.Children.Add(nt);
                 stack.Children.Add(note);
             }
+
+            if (!string.IsNullOrEmpty(p.Hint))
+            {
+                var note = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+                var ic = Glyph("", 12, "Text3");
+                ic.Margin = new Thickness(0, 0, 6, 0);
+                DockPanel.SetDock(ic, Dock.Left);
+                note.Children.Add(ic);
+                var ht = Text(p.Hint, 11.5, "Text3");
+                ht.VerticalAlignment = VerticalAlignment.Center;
+                ht.TextWrapping = TextWrapping.Wrap;
+                note.Children.Add(ht);
+                stack.Children.Add(note);
+            }
         }
 
         /// <summary>The notice link's text: what it opens (see ProviderState.Fix), "Sign in" for a missing key or sign-in.</summary>

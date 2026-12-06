@@ -236,6 +236,7 @@ namespace AIMeter
                     break;
                 default:
                     AddKeyRows(rows, Definitions.Get(id));
+                    AddChoiceRows(rows, id);
                     break;
             }
             var def2 = Definitions.Get(id);
@@ -249,6 +250,29 @@ namespace AIMeter
             }
             if (id != "local") AddLimitRow(rows, id);
             return rows;
+        }
+
+        /// <summary>One combobox per choice the definition names in "choices"; a limit row that names the choice in
+        /// "limitSetting" reads its value from the Settings page.</summary>
+        private void AddChoiceRows(List<FrameworkElement> rows, string id)
+        {
+            var d = Definitions.Get(id);
+            if (d == null) return;
+            foreach (var spec in Json.Items(d.Raw, "choices"))
+            {
+                string choiceId = Json.Str(spec, "id");
+                if (string.IsNullOrEmpty(choiceId)) continue;
+                var options = Json.Items(spec, "options")
+                    .Select(o => Tuple.Create(Json.Str(o, "value") ?? "", L.T(Json.Str(o, "label") ?? Json.Str(o, "value") ?? ""))).ToArray();
+                if (options.Length == 0) continue;
+                string description = Json.Str(spec, "description");
+                rows.Add(Row(null, L.T(Json.Str(spec, "label") ?? choiceId), description != null ? L.T(description) : null, Combo(options, S.Choice(id, choiceId) ?? "", v =>
+                {
+                    S.SetChoice(id, choiceId, v);
+                    Changed();
+                    C.RefreshNow();
+                })));
+            }
         }
 
         /// <summary>Keeps a service in the taskbar pill and the overlay, or takes it out; a service with no entry is shown.</summary>
@@ -283,6 +307,7 @@ namespace AIMeter
             if (ApiKeys.Has(d.Id) || found != null)
                 rows.Add(Row(null, L.T("Connection"),
                     state != null && state.NeedsLogin && !string.IsNullOrEmpty(state.Notice) ? state.Notice
+                    : state != null && !string.IsNullOrEmpty(state.Hint) ? state.Hint
                     : state != null && (state.Usage != null || state.Catalogue != null) ? L.T("Connected") : L.T("Waiting for the first update"), null));
             // Offer extra credentials only when needed or already saved.
             var keys = Json.Obj(d.Raw, "keys");

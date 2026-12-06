@@ -117,6 +117,26 @@ namespace AIMeter
         /// <summary>Per-service pill limit key or "auto"; a missing entry uses Default.</summary>
         public System.Collections.Generic.Dictionary<string, string> PillLimits { get; set; }
 
+        /// <summary>A service's choice, as named in its definition's "choices", keyed by service id and choice id.</summary>
+        public System.Collections.Generic.Dictionary<string, string> ServiceChoices { get; set; }
+
+        /// <summary>A service's choice value, or null when the user has not chosen one.</summary>
+        internal string Choice(string providerId, string choiceId)
+        {
+            string v;
+            var map = ServiceChoices;   // Read the reference once: SetChoice replaces the dictionary instead of mutating it.
+            return map != null && map.TryGetValue(providerId + "|" + choiceId, out v) && v != "" ? v : null;
+        }
+
+        /// <summary>Set a service's choice, removing the entry when the user picks nothing.</summary>
+        internal void SetChoice(string providerId, string choiceId, string value)
+        {
+            var next = new System.Collections.Generic.Dictionary<string, string>(ServiceChoices ?? new System.Collections.Generic.Dictionary<string, string>());
+            if (string.IsNullOrEmpty(value)) next.Remove(providerId + "|" + choiceId);
+            else next[providerId + "|" + choiceId] = value;
+            ServiceChoices = next;
+        }
+
         /// <summary>
         /// Services the user took out of the taskbar pill and the overlay, by service id ("local" for local models).
         /// They are still read and stay in the panel, the desktop widget, tooltips and notifications. A missing
@@ -165,6 +185,7 @@ namespace AIMeter
             LimitValues = "left"; MoneyValues = "amount";
             Theme = "system"; Language = "system"; Refresh = "auto"; NotifyLow = true; NotifyReset = true;
             NotifyResets = new System.Collections.Generic.Dictionary<string, bool>(); PillLimits = new System.Collections.Generic.Dictionary<string, string>();
+            ServiceChoices = new System.Collections.Generic.Dictionary<string, string>();
             Budgets = new System.Collections.Generic.Dictionary<string, string>();
             DelegationModels = new System.Collections.Generic.Dictionary<string, string>();
             DelegationPlans = new System.Collections.Generic.Dictionary<string, bool>();
@@ -293,6 +314,7 @@ namespace AIMeter
             if (s.ExpandedServices == null) s.ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.NotifyResets == null) s.NotifyResets = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.PillLimits == null) s.PillLimits = new System.Collections.Generic.Dictionary<string, string>();
+            if (s.ServiceChoices == null) s.ServiceChoices = new System.Collections.Generic.Dictionary<string, string>();
             if (s.DelegationModels == null) s.DelegationModels = new System.Collections.Generic.Dictionary<string, string>();
             if (s.DelegationPlans == null) s.DelegationPlans = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.DelegationReserves == null) s.DelegationReserves = new System.Collections.Generic.Dictionary<string, int>();

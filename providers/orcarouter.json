@@ -1,0 +1,123 @@
+{
+  "id": "orcarouter",
+  "name": "OrcaRouter",
+  "monogram": "Or",
+  "logo": { "image": "orcarouter.png" },
+  "description": "Balance and total usage of your OrcaRouter workspace.",
+  "color": { "light": "#1D4ED8", "dark": "#60A5FA" },
+  "detect": { "env": ["ORCAROUTER_API_KEY"] },
+  "auth": {
+    "type": "key",
+    "ids": ["orcarouter"],
+    "env": ["ORCAROUTER_API_KEY"],
+    "page": "https://www.orcarouter.ai/console",
+    "notice": "Add or check your OrcaRouter API key (sk-orca-) in Settings."
+  },
+  "request": { "url": "https://api.orcarouter.ai/v1/tools/balance", "headers": { "Authorization": "Bearer {token}" }, "interval": 15 },
+  "spend": { "balance": "data.wallet_usd", "currency": "USD" },
+  "limits": [
+    { "label": "Wallet balance", "short": "$", "balance": "data.wallet_usd", "currency": "USD" },
+    { "label": "Spendable", "short": "$", "balance": "data.spendable_usd", "currency": "USD" },
+    { "label": "Agent monthly cap left", "short": "$", "balance": "data.agent_month_left_usd", "currency": "USD" }
+  ],
+  "choices": [
+    { "id": "orcarouter-free-limit", "label": "Free-tier daily limit",
+      "description": "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.",
+      "options": [
+        { "value": "", "label": "Not shown" },
+        { "value": "50", "label": "50 requests a day" },
+        { "value": "800", "label": "800 requests a day" }
+      ] }
+  ],
+  "more": [
+    {
+      "request": { "url": "https://api.orcarouter.ai/v1/dashboard/billing/usage", "headers": { "Authorization": "Bearer {token}" } },
+      "limits": [
+        { "label": "Total usage", "short": "$", "balance": "total_usage", "currency": "USD", "scale": 0.01 }
+      ]
+    },
+    {
+      "request": { "url": "http://127.0.0.1:8789/stats", "timeout": 2, "unreachableHint": "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests." },
+      "limits": [
+        { "label": "Free requests today", "short": "1d", "used": "free_used", "limitSetting": "orcarouter-free-limit", "period": "day" }
+      ]
+    }
+  ],
+  "i18n": {
+    "it": {
+      "Balance and total usage of your OrcaRouter workspace.": "Saldo e utilizzo totale del tuo workspace OrcaRouter.",
+      "Add or check your OrcaRouter API key (sk-orca-) in Settings.": "Aggiungi o controlla la tua chiave API OrcaRouter (sk-orca-) nelle Impostazioni.",
+      "Wallet balance": "Saldo del wallet",
+      "Spendable": "Disponibile",
+      "Agent monthly cap left": "Residuo del tetto mensile dell'agente",
+      "Total usage": "Utilizzo totale",
+      "Free-tier daily limit": "Limite giornaliero del piano gratuito",
+      "Not shown": "Non mostrato",
+      "50 requests a day": "50 richieste al giorno",
+      "800 requests a day": "800 richieste al giorno",
+      "Free requests today": "Richieste gratuite di oggi",
+      "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.": "OrcaRouter non riporta l'utilizzo gratuito, quindi questo conta le richieste tramite il proxy locale. Scegli un limite solo mentre il proxy è in esecuzione.",
+      "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests.": "Proxy di conteggio non raggiungibile su 127.0.0.1:8789 — avvialo per vedere le richieste gratuite."
+    },
+    "es": {
+      "Balance and total usage of your OrcaRouter workspace.": "Saldo y uso total de tu workspace de OrcaRouter.",
+      "Add or check your OrcaRouter API key (sk-orca-) in Settings.": "Añade o comprueba tu clave de API de OrcaRouter (sk-orca-) en Ajustes.",
+      "Wallet balance": "Saldo de la billetera",
+      "Spendable": "Disponible",
+      "Agent monthly cap left": "Límite mensual del agente restante",
+      "Total usage": "Uso total",
+      "Free-tier daily limit": "Límite diario del plan gratuito",
+      "Not shown": "No mostrado",
+      "50 requests a day": "50 solicitudes al día",
+      "800 requests a day": "800 solicitudes al día",
+      "Free requests today": "Solicitudes gratuitas de hoy",
+      "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.": "OrcaRouter no informa del uso gratuito, así que esto cuenta las solicitudes a través del proxy local. Elige un límite solo mientras el proxy esté en ejecución.",
+      "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests.": "Proxy de conteo no accesible en 127.0.0.1:8789 — inícialo para ver las solicitudes gratuitas."
+    },
+    "fr": {
+      "Balance and total usage of your OrcaRouter workspace.": "Solde et utilisation totale de votre workspace OrcaRouter.",
+      "Add or check your OrcaRouter API key (sk-orca-) in Settings.": "Ajoutez ou vérifiez votre clé API OrcaRouter (sk-orca-) dans les Réglages.",
+      "Wallet balance": "Solde du portefeuille",
+      "Spendable": "Disponible",
+      "Agent monthly cap left": "Plafond mensuel de l'agent restant",
+      "Total usage": "Utilisation totale",
+      "Free-tier daily limit": "Plafond quotidien du plan gratuit",
+      "Not shown": "Non affiché",
+      "50 requests a day": "50 requêtes par jour",
+      "800 requests a day": "800 requêtes par jour",
+      "Free requests today": "Requêtes gratuites du jour",
+      "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.": "OrcaRouter ne signale pas l'utilisation gratuite, ce comptage passe donc par le proxy local. Ne choisissez un plafond que lorsque le proxy est en cours d'exécution.",
+      "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests.": "Proxy de comptage injoignable sur 127.0.0.1:8789 — démarrez-le pour voir les requêtes gratuites."
+    },
+    "de": {
+      "Balance and total usage of your OrcaRouter workspace.": "Guthaben und Gesamtnutzung deines OrcaRouter-Workspaces.",
+      "Add or check your OrcaRouter API key (sk-orca-) in Settings.": "Füge deinen OrcaRouter-API-Schlüssel (sk-orca-) in den Einstellungen hinzu oder prüfe ihn.",
+      "Wallet balance": "Wallet-Guthaben",
+      "Spendable": "Verfügbar",
+      "Agent monthly cap left": "Monatslimit des Agenten übrig",
+      "Total usage": "Gesamtnutzung",
+      "Free-tier daily limit": "Tageslimit des Gratisplans",
+      "Not shown": "Nicht angezeigt",
+      "50 requests a day": "50 Anfragen pro Tag",
+      "800 requests a day": "800 Anfragen pro Tag",
+      "Free requests today": "Kostenlose Anfragen heute",
+      "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.": "OrcaRouter meldet die Gratisnutzung nicht, daher zählt dies Anfragen über den lokalen Proxy. Wähle ein Limit nur, während der Proxy läuft.",
+      "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests.": "Zählproxy auf 127.0.0.1:8789 nicht erreichbar — starte ihn, um kostenlose Anfragen zu sehen."
+    },
+    "pt": {
+      "Balance and total usage of your OrcaRouter workspace.": "Saldo e uso total do seu workspace OrcaRouter.",
+      "Add or check your OrcaRouter API key (sk-orca-) in Settings.": "Adicione ou verifique sua chave de API do OrcaRouter (sk-orca-) em Configurações.",
+      "Wallet balance": "Saldo da carteira",
+      "Spendable": "Disponível",
+      "Agent monthly cap left": "Teto mensal do agente restante",
+      "Total usage": "Uso total",
+      "Free-tier daily limit": "Limite diário do plano gratuito",
+      "Not shown": "Não exibido",
+      "50 requests a day": "50 solicitações por dia",
+      "800 requests a day": "800 solicitações por dia",
+      "Free requests today": "Solicitações gratuitas de hoje",
+      "OrcaRouter does not report free usage, so this counts requests through the local counting proxy. Choose a limit only while the proxy is running.": "O OrcaRouter não informa o uso gratuito, então isto conta solicitações através do proxy local. Escolha um limite apenas enquanto o proxy estiver em execução.",
+      "Counting proxy not reachable on 127.0.0.1:8789 — start it to see free requests.": "Proxy de contagem não alcançável em 127.0.0.1:8789 — inicie-o para ver as solicitações gratuitas."
+    }
+  }
+}

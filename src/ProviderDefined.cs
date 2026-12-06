@@ -60,6 +60,7 @@ namespace AIMeter
             if (live != null && live.Idle) live.Windows.RemoveAll(w => !(w.ResetsAt > DateTime.Now));
             if (D.OffPeak != null) st.OffPeak = D.OffPeak.Evaluate(DateTime.UtcNow, TimeZoneInfo.Local);
             if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
+            st.Hint = live != null && MoreHint != null ? L.T(MoreHint) : null;
             if (problem != null && live == null)
             {
                 st.NeedsLogin = true;
@@ -422,6 +423,7 @@ namespace AIMeter
                 moreCache.Clear();
                 moreCredentials.Clear();
                 moreBlocked.Clear();
+                moreHints.Clear();
             }
             try
             {
@@ -471,6 +473,7 @@ namespace AIMeter
         private readonly Dictionary<int, DateTime> moreBlocked = new Dictionary<int, DateTime>();
         private readonly Dictionary<int, Usage> moreCache = new Dictionary<int, Usage>();
         private readonly Dictionary<int, string> moreCredentials = new Dictionary<int, string>();
+        private readonly Dictionary<int, string> moreHints = new Dictionary<int, string>();
 
         /// <summary>Extra credential slots to offer in Settings after authentication is rejected.</summary>
         public static readonly HashSet<string> NeedsExtraKey = new HashSet<string>();
@@ -488,15 +491,35 @@ namespace AIMeter
                 var spec = list[i];
                 var req = Json.Obj(spec, "request");
                 if (req == null) continue;
+                // A block whose every limit is gated by an unset limitSetting choice wants no data at all: skip the
+                // request entirely (no polling an endpoint the card does not show) and drop any stale cached rows
+                // now, even if the network is unreachable. The resolved values join the credential fingerprint
+                // below, so changing one (50 -> 800) invalidates the cache even when the next request fails.
+                var specLimits = Json.Items(spec, "limits").ToList();
+                var gateValues = new List<string>();
+                bool allGated = specLimits.Count > 0 && Json.Obj(spec, "notes") == null;
+                bool anyResolved = false;
+                foreach (var lg in specLimits)
+                {
+                    string ls = Json.Str(lg, "limitSetting");
+                    if (ls == null) { allGated = false; break; }
+                    double? resolved = ResolvedLimitSetting(ls);
+                    if (resolved != null) anyResolved = true;
+                    gateValues.Add(ls + "=" + (resolved ?? 0).ToString(CultureInfo.InvariantCulture));
+                }
+                // Only skip the request when every limit is gated AND none of them resolves: a gated row the user
+                // did choose (50/800) must still be fetched.
+                if (allGated && !anyResolved) { moreCache.Remove(i); moreBlocked.Remove(i); moreHints.Remove(i); continue; }
                 string slot = Json.Str(spec, "key");
                 string own = slot != null ? ApiKeys.Get(D.Id + "." + slot) : null;
-                string credential = SpendTracker.Scope(D.Id, own ?? token, "");
+                string credential = SpendTracker.Scope(D.Id, own ?? token, string.Join(";", gateValues.ToArray()));
                 string previous;
                 if (!moreCredentials.TryGetValue(i, out previous) || previous != credential)
                 {
                     moreCredentials[i] = credential;
                     moreCache.Remove(i);
                     moreBlocked.Remove(i);
+                    moreHints.Remove(i);
                 }
                 DateTime until;
                 bool fresh = false;
@@ -509,9 +532,15 @@ namespace AIMeter
                 {
                     string text = Send(req, own ?? token);
                     SaveRaw("-more" + i + "-raw.json", text);
-                    var extra = Map(Json.ParseAny(text), spec);
+                    var parsed = Json.ParseAny(text);
+                    var extra = Map(parsed, spec);
                     if (extra != null) { moreCache[i] = extra; fresh = true; }
+                    // The answer has no rows right now: drop the stale ones instead of showing them as cached until
+                    // they age out. An unparseable body (captive portal, CDN error page) is not an empty answer, so
+                    // it keeps the cached rows rather than wiping them on a transient failure.
+                    else if (parsed != null || specLimits.Any(sg => Json.Str(sg, "limitSetting") != null)) moreCache.Remove(i);
                     moreBlocked.Remove(i);
+                    moreHints.Remove(i);
                     if (slot != null && own == null) lock (NeedsExtraKey) NeedsExtraKey.Remove(D.Id + "." + slot);
                 }
                 catch (WebException e)
@@ -522,10 +551,35 @@ namespace AIMeter
                         moreBlocked[i] = DateTime.Now.AddHours(own == null ? 6 : 1);
                         if (slot != null) lock (NeedsExtraKey) NeedsExtraKey.Add(D.Id + "." + slot);
                     }
+                    else NoteUnreachable(i, req, e.Response != null);
                 }
-                catch (IOException) { }
+                catch (IOException) { NoteUnreachable(i, req, false); }
                 AppendExtra(i, fresh);
             }
+        }
+
+        /// <summary>Remember why an additional read is not running, when the request names an "unreachableHint". Only a
+        /// failure without an HTTP answer (nothing listening, unreachable, timed out) counts; an HTTP error is the
+        /// service answering, so it leaves no hint.</summary>
+        private void NoteUnreachable(int index, Dictionary<string, object> req, bool answered)
+        {
+            if (answered) return;
+            string hint = Json.Str(req, "unreachableHint");
+            if (!string.IsNullOrEmpty(hint)) moreHints[index] = hint;
+            else moreHints.Remove(index);
+        }
+
+        /// <summary>The first unreachable note an additional read left, for the card and Settings.</summary>
+        private string MoreHint { get { return moreHints.Values.FirstOrDefault(h => !string.IsNullOrEmpty(h)); } }
+
+        /// <summary>The user's choice for a "limitSetting" name as a positive number, or null when unset, non-numeric, or not finite.</summary>
+        private double? ResolvedLimitSetting(string name)
+        {
+            string choice = Settings.Current != null ? Settings.Current.Choice(D.Id, name) : null;
+            double parsed;
+            if (choice == null || !double.TryParse(choice, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+                || double.IsNaN(parsed) || double.IsInfinity(parsed) || parsed <= 0) return null;
+            return parsed;
         }
 
         private void AppendExtra(int index, bool fresh)
@@ -808,7 +862,7 @@ namespace AIMeter
             return (path != null ? JPath.Str(JPath.Get(doc, path)) : null) ?? Json.Str(spec, "currency");
         }
 
-        private static UsageWindow Limit(object doc, Dictionary<string, object> spec)
+        private UsageWindow Limit(object doc, Dictionary<string, object> spec)
         {
             double scale = Json.Num(spec, "scale") ?? 1;
             var w = new UsageWindow
@@ -851,6 +905,15 @@ namespace AIMeter
             }
 
             double? used = Number(doc, spec, "used"), limit = Number(doc, spec, "limit"), remaining = Number(doc, spec, "remaining");
+            // "limitSetting" names a choice the user made in the service's Settings page. Until they make one, the row is
+            // not shown; a value that is not a positive number shows nothing either.
+            string limitSetting = Json.Str(spec, "limitSetting");
+            if (limitSetting != null)
+            {
+                double? setting = ResolvedLimitSetting(limitSetting);
+                if (setting == null) return null;
+                limit = setting.Value;
+            }
             if (used == null && remaining != null && limit != null) used = limit - remaining;
             // A missing value is unknown, not zero, except where the service answers with no rows for no usage:
             // "emptyIsZero" is the path of that list, and only a list that is present and empty means zero.

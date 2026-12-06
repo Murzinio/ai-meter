@@ -202,6 +202,7 @@ namespace AIMeter
         /// </summary>
         public Catalogue Catalogue;
         public string Notice;     // Connection status message, when needed.
+        public string Hint;       // Note about a secondary read that is not running, while the main usage still shows.
         public bool NeedsLogin;
         public bool CanSignIn;    // Whether the notice offers a sign-in action managed by AI Meter.
         /// <summary>
@@ -329,7 +330,7 @@ namespace AIMeter
             sb.Append(DateTime.Now.ToString("HHmm"));
             foreach (var p in Providers)
             {
-                sb.Append('|').Append(p.Id).Append(p.Running).Append(p.Plan).Append(p.Notice).Append(p.NeedsLogin).Append(p.Tip != null ? p.Tip.Line : "");
+                sb.Append('|').Append(p.Id).Append(p.Running).Append(p.Plan).Append(p.Notice).Append(p.Hint).Append(p.NeedsLogin).Append(p.Tip != null ? p.Tip.Line : "");
                 if (p.OffPeak != null)
                 {
                     sb.Append(p.OffPeak.Active ? '1' : '0').Append(p.OffPeak.SummaryLine());

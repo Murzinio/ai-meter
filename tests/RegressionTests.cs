@@ -44,6 +44,8 @@ namespace AIMeter
             Test("Changing accounts discards previous forecast pace", ForecastIdentity);
             Test("Short bursts only forecast the near future", ForecastHorizon);
             Test("Extra-key backoff applies until the key changes", ExtraBackoff);
+            Test("A row whose limitSetting is cleared is dropped, not kept as cached", ExtraRowRemoved);
+            Test("An unreachable additional request shows its hint, and a reachable one does not", ExtraUnreachableHint);
             Test("Missing choices survive a restart and expire after ten days", MissingChoice);
             Test("Money changes invalidate the render signature", MoneySignature);
             Test("Every supported language describes estimates, cached data and the welcome window", Translations);
@@ -86,6 +88,7 @@ namespace AIMeter
             GrokTests.Register(Test);
             ModalTests.Register(Test);
             MimoTests.Register(Test);
+            OrcaRouterTests.Register(Test);
             ManagedPiTests.Register(Test);
             PillTests.Register(Test);
             OffPeakTests.Register(Test);
@@ -480,6 +483,187 @@ namespace AIMeter
             }
         }
 
+        private static void ExtraRowRemoved()
+        {
+            var raw = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+            using (var server = new Server(MainReply(7), new Reply(200, "{\"free_used\":12}"), MainReply(8), new Reply(200, "{\"free_used\":13}")))
+            {
+                raw["request"] = new Dictionary<string, object> { { "url", server.Url + "/main" }, { "timeout", 2 } };
+                raw["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", server.Url + "/extra" }, { "timeout", 2 } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Free requests today" }, { "used", "free_used" }, { "limitSetting", "free-limit" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw), "fixture"));
+                Settings.Current.SetChoice("fixture", "free-limit", "50");
+                Assert(Fetch(p).Windows.Any(w => w.Label == "Free requests today"), "The chosen row was not shown.");
+                Settings.Current.SetChoice("fixture", "free-limit", "");
+                Assert(!Fetch(p).Windows.Any(w => w.Label == "Free requests today"), "Clearing the choice kept the row as cached.");
+            }
+        }
+
+        private static void ExtraUnreachableHint()
+        {
+            var dead = new TcpListener(IPAddress.Loopback, 0);
+            dead.Start();
+            string deadUrl = "http://127.0.0.1:" + ((IPEndPoint)dead.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture) + "/extra";
+            dead.Stop();
+            var raw = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+            using (var server = new Server(MainReply(7), Credits(25)))
+            {
+                raw["request"] = new Dictionary<string, object> { { "url", server.Url + "/main" }, { "timeout", 2 } };
+                raw["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", deadUrl }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Account credits" }, { "used", "data.total_usage" }, { "limit", "data.total_credits" }, { "currency", "USD" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw), "fixture"));
+                var usage = Fetch(p);
+                Assert(usage != null && usage.Windows.Count == 1, "An unreachable additional request lost the main usage.");
+                var hint = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint == "Proxy not running", "An unreachable additional request left no hint.");
+            }
+
+            // Reached and answering: no hint.
+            var raw2 = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+            using (var server = new Server(MainReply(7), Credits(25)))
+            {
+                raw2["request"] = new Dictionary<string, object> { { "url", server.Url + "/main" }, { "timeout", 2 } };
+                raw2["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", server.Url + "/extra" }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Account credits" }, { "used", "data.total_usage" }, { "limit", "data.total_credits" }, { "currency", "USD" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw2), "fixture"));
+                var usage = Fetch(p);
+                Assert(usage != null && usage.Windows.Count == 2, "A reachable additional request lost its row.");
+                var hint = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint == null, "A reachable additional request left a hint.");
+            }
+
+            // An HTTP error is the service answering, not unreachable: no hint.
+            var raw3 = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+            using (var server = new Server(MainReply(7), new Reply(503, "{}")))
+            {
+                raw3["request"] = new Dictionary<string, object> { { "url", server.Url + "/main" }, { "timeout", 2 } };
+                raw3["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", server.Url + "/extra" }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Account credits" }, { "used", "data.total_usage" }, { "limit", "data.total_credits" }, { "currency", "USD" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw3), "fixture"));
+                Fetch(p);
+                var hint = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint == null, "An HTTP error left a hint as if the service were unreachable.");
+            }
+
+            // Unreachable, then recovered on the same provider: the hint must go; down again: cached row + hint.
+            using (var main = new Server(MainReply(7), MainReply(8), MainReply(9)))
+            using (var more = new HoldServeHold())
+            {
+                var raw4 = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+                raw4["request"] = new Dictionary<string, object> { { "url", main.Url + "/main" }, { "timeout", 2 } };
+                raw4["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", more.Url }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Account credits" }, { "used", "data.total_usage" }, { "limit", "data.total_credits" }, { "currency", "USD" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw4), "fixture"));
+                var u1 = Fetch(p);
+                var hint1 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(u1 != null && u1.Windows.Count == 1 && hint1 == "Proxy not running", "An unreachable proxy lost the main usage or left no hint.");
+                var u2 = Fetch(p);
+                var hint2 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(u2 != null && u2.Windows.Count == 2 && hint2 == null, "A recovered proxy did not clear the hint.");
+                var u3 = Fetch(p);
+                var hint3 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(u3 != null && u3.Windows.Count(w => w.CachedAt.HasValue) == 1 && hint3 == "Proxy not running", "A proxy going down again lost the row or left no hint.");
+            }
+
+            // A gated limit cleared while unreachable: the hint must go even though the extra request is never made.
+            var dead2 = new TcpListener(IPAddress.Loopback, 0);
+            dead2.Start();
+            string dead2Url = "http://127.0.0.1:" + ((IPEndPoint)dead2.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture) + "/extra";
+            dead2.Stop();
+            using (var main = new Server(MainReply(7), MainReply(8), MainReply(9)))
+            {
+                var raw5 = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+                raw5["request"] = new Dictionary<string, object> { { "url", main.Url + "/main" }, { "timeout", 2 } };
+                raw5["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", dead2Url }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Free requests today" }, { "used", "free_used" }, { "limitSetting", "free-limit" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw5), "fixture"));
+                Settings.Current.SetChoice("fixture", "free-limit", "50");
+                Fetch(p);
+                var hint1 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint1 == "Proxy not running", "An unreachable gated request left no hint.");
+                Settings.Current.SetChoice("fixture", "free-limit", "");
+                Fetch(p);
+                var hint2 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint2 == null, "Clearing the choice while unreachable kept the hint.");
+            }
+
+            // Main read refused while hinted: the collected state shows the notice, not the hint.
+            var dead3 = new TcpListener(IPAddress.Loopback, 0);
+            dead3.Start();
+            string dead3Url = "http://127.0.0.1:" + ((IPEndPoint)dead3.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture) + "/extra";
+            dead3.Stop();
+            using (var main = new Server(MainReply(7), new Reply(401, "{}")))
+            {
+                var raw6 = Json.Parse("{\"id\":\"fixture\",\"spend\":{\"total\":\"data.usage\",\"currency\":\"USD\"},\"limits\":[{\"label\":\"Spent with this key\",\"balance\":\"data.usage\",\"currency\":\"USD\"}]}");
+                raw6["request"] = new Dictionary<string, object> { { "url", main.Url + "/main" }, { "timeout", 2 } };
+                raw6["more"] = new object[] { new Dictionary<string, object>
+                {
+                    { "request", new Dictionary<string, object> { { "url", dead3Url }, { "timeout", 2 }, { "unreachableHint", "Proxy not running" } } },
+                    { "limits", new object[] { new Dictionary<string, object> { { "label", "Account credits" }, { "used", "data.total_usage" }, { "limit", "data.total_credits" }, { "currency", "USD" } } } },
+                } };
+                var p = new DefinedProvider(ServiceDefinition.FromJson(Json.Serialize(raw6), "fixture"));
+                Fetch(p);
+                var hint1 = (string)typeof(DefinedProvider).GetProperty("MoreHint", Private).GetValue(p);
+                Assert(hint1 == "Proxy not running", "Setup: the hint was not set before the main refusal.");
+                Fetch(p);
+                var st = p.Collect(new Probe(Settings.Current));
+                Assert(st.Usage == null && st.Hint == null && st.Notice != null, "A refused main read kept the hint beside the notice.");
+            }
+        }
+
+        /// <summary>One port that first holds the connection open (client timeout), then answers, then holds again.</summary>
+        private sealed class HoldServeHold : IDisposable
+        {
+            private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            private readonly Thread thread;
+            public readonly string Url;
+            public HoldServeHold()
+            {
+                listener.Start();
+                Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture) + "/stats";
+                thread = new Thread(() =>
+                {
+                    try
+                    {
+                        using (var c = listener.AcceptTcpClient()) Thread.Sleep(4000);
+                        using (var c = listener.AcceptTcpClient())
+                        using (var s = c.GetStream())
+                        {
+                            var reader = new StreamReader(s, Encoding.ASCII, false, 1024, true);
+                            string h; while (!string.IsNullOrEmpty(h = reader.ReadLine())) { }
+                            var body = Encoding.UTF8.GetBytes(Credits(25).Body);
+                            var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+                            s.Write(head, 0, head.Length); s.Write(body, 0, body.Length);
+                        }
+                        using (var c = listener.AcceptTcpClient()) Thread.Sleep(4000);
+                    }
+                    catch (SocketException) { }
+                    catch (IOException) { }
+                    catch (InvalidOperationException) { }
+                });
+                thread.IsBackground = true; thread.Start();
+            }
+            public void Dispose() { listener.Stop(); thread.Join(10000); }
+        }
+
         private static void AlertIdentity()
         {
             var now = DateTime.Now;
@@ -605,7 +789,7 @@ namespace AIMeter
             foreach (var pair in expected)
             {
                 var spec = new Dictionary<string, object> { { "label", "Usage" }, { "short", pair.Key }, { "percent", "pct" } };
-                var window = (UsageWindow)limit.Invoke(null, new object[] { document, spec });
+                var window = (UsageWindow)limit.Invoke(new DefinedProvider(ServiceDefinition.FromJson("{\"id\":\"fixture\"}", "fixture")), new object[] { document, spec });
                 Assert(window != null && window.Length == pair.Value, "Wrong window length for short code " + pair.Key);
             }
         }
@@ -642,7 +826,7 @@ namespace AIMeter
             var limit = typeof(DefinedProvider).GetMethod("Limit", Private);
             var document = new Dictionary<string, object> { { "used", 5 }, { "limit", 50 } };
             var spec = new Dictionary<string, object> { { "label", "Free model requests today" }, { "short", "m" }, { "used", "used" }, { "limit", "limit" }, { "period", "day" } };
-            var w = (UsageWindow)limit.Invoke(null, new object[] { document, spec });
+            var w = (UsageWindow)limit.Invoke(new DefinedProvider(ServiceDefinition.FromJson("{\"id\":\"fixture\"}", "fixture")), new object[] { document, spec });
             var midnight = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(1), DateTimeKind.Utc).ToLocalTime();
             Assert(w != null && w.Used == 10, "Wrong percentage for a request counter.");
             Assert(w.ResetsAt == midnight && w.StartedAt < DateTime.Now && w.Length.HasValue, "A UTC day counter did not reset at UTC midnight.");
