@@ -17,6 +17,7 @@ namespace AIMeter
             test("Without installed apps every service shows a readable logo or monogram", NoInstalledApps);
             test("An unknown service gets its own initial, not another app's icon", UnknownService);
             test("Without the apps, Copilot, ChatGPT, Grok and Modal show their bundled official logos and Claude its initial", BundledLogos);
+            test("Built-in brand colours stay readable against the bar track and pick contrasting monogram letters", BrandContrast);
         }
 
         private static void BundledLogos()
@@ -113,6 +114,65 @@ namespace AIMeter
             int opaque = 0;
             for (int i = 3; i < pixels.Length; i += 4) if (pixels[i] > 0) opaque++;
             Assert(opaque >= 128, "The " + where + " logo is almost empty when drawn (" + opaque + " of 256 pixels).");
+        }
+
+        private static void BrandContrast()
+        {
+            ClearCache();
+            Ui.NoInstalledApps = true;
+            try
+            {
+                foreach (bool dark in new[] { true, false })
+                {
+                    var pal = Theme.BuildPalette(dark);
+                    // Effective track colour: Flyout -> Card -> Track composite.
+                    Color bg = Blend(Blend(((SolidColorBrush)pal["Flyout"]).Color, ((SolidColorBrush)pal["Card"]).Color), ((SolidColorBrush)pal["Track"]).Color);
+                    foreach (string id in new[] { "claude", "openai", "copilot", "antigravity", "grok", "modal" })
+                    {
+                        var brush = pal[Ui.BrandBrush(id)] as SolidColorBrush;
+                        Assert(brush != null, "Missing brand brush for " + id);
+                        double ratio = Contrast(brush.Color, bg);
+                        Assert(ratio >= 2.0, "Low track contrast for " + id + (dark ? " (dark)" : " (light)") + ": " + ratio.ToString("0.00"));
+                    }
+                    var grok = Ui.Logo("grok", 16, dark) as Border;
+                    var grokText = grok == null ? null : grok.Child as TextBlock;
+                    var grokFg = grokText == null ? null : grokText.Foreground as SolidColorBrush;
+                    var grokBg = pal[Ui.BrandBrush("grok")] as SolidColorBrush;
+                    Assert(grokFg != null && grokBg != null && Contrast(grokFg.Color, grokBg.Color) >= 4.5,
+                        "Low monogram contrast for grok" + (dark ? " (dark)" : " (light)"));
+                }
+            }
+            finally
+            {
+                Ui.NoInstalledApps = false;
+                ClearCache();
+            }
+        }
+
+        private static Color Blend(Color under, Color over)
+        {
+            double a = over.A / 255.0;
+            return Color.FromRgb(
+                (byte)Math.Round(over.R * a + under.R * (1 - a)),
+                (byte)Math.Round(over.G * a + under.G * (1 - a)),
+                (byte)Math.Round(over.B * a + under.B * (1 - a)));
+        }
+
+        private static double Contrast(Color a, Color b)
+        {
+            double l1 = Luminance(a), l2 = Luminance(b);
+            if (l1 < l2) { double t = l1; l1 = l2; l2 = t; }
+            return (l1 + 0.05) / (l2 + 0.05);
+        }
+
+        private static double Luminance(Color c)
+        {
+            Func<byte, double> ch = v =>
+            {
+                double s = v / 255.0;
+                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * ch(c.R) + 0.7152 * ch(c.G) + 0.0722 * ch(c.B);
         }
 
         private static void ClearCache()

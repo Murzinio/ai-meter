@@ -58,6 +58,41 @@ namespace AIMeter
 
         private static Color C(uint argb) { return Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb); }
 
+        // Built-in brand palettes: (provider id, resource key, dark ARGB, light ARGB).
+        private static readonly Tuple<string, string, uint, uint>[] BuiltInBrands =
+        {
+            Tuple.Create("claude", "Claude", 0xFFE08A6A, 0xFFC2603D),
+            Tuple.Create("openai", "OpenAI", 0xFF3DD68C, 0xFF0E8A5F),
+            Tuple.Create("copilot", "Copilot", 0xFFC297FF, 0xFF8250DF),
+            Tuple.Create("antigravity", "Antigravity", 0xFF8AB4F8, 0xFF1A73E8),
+            // Light silver in dark mode so bars, working dots and pill rings stay visible against dark tracks and surfaces.
+            Tuple.Create("grok", "Grok", 0xFFE5E5E5, 0xFF161616),
+            Tuple.Create("modal", "Modal", 0xFF7FEE9F, 0xFF0F6C3F),
+        };
+
+        /// <summary>Resource dictionary key for a service's brand brush.</summary>
+        internal static string BrandKey(string id)
+        {
+            foreach (var b in BuiltInBrands) if (b.Item1 == id) return b.Item2;
+            return "Brand." + id;
+        }
+
+        /// <summary>ARGB brand colour for a built-in service or definition in the chosen theme, or null for unknown ids.</summary>
+        internal static uint? BrandArgb(string id, bool dark)
+        {
+            foreach (var b in BuiltInBrands)
+                if (b.Item1 == id) return dark ? b.Item3 : b.Item4;
+            var def = Definitions.Get(id);
+            return def == null ? (uint?)null : (dark ? def.ColourDark : def.ColourLight);
+        }
+
+        /// <summary>Whether a brand colour is light enough that white monogram letters would wash out.</summary>
+        internal static bool IsLight(uint argb)
+        {
+            byte r = (byte)(argb >> 16), g = (byte)(argb >> 8), b = (byte)argb;
+            return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 > 0.75;
+        }
+
         public static ResourceDictionary BuildPalette(bool dark)
         {
             var d = new ResourceDictionary();
@@ -79,7 +114,7 @@ namespace AIMeter
                 add("Fallback", 0xFF202020); add("Layer", 0x4C3A3A3A);
                 add("Flyout", 0xFF2C2C2C); add("FlyoutStroke", 0x33000000);
                 add("Caution", 0xFFFCE100); add("Critical", 0xFFFF99A4); add("Success", 0xFF6CCB5F); add("Info", 0xFF60CDFF);
-                add("Claude", 0xFFE08A6A); add("OpenAI", 0xFF3DD68C); add("Copilot", 0xFFC297FF); add("Antigravity", 0xFF8AB4F8); add("Grok", 0xFF3A3A3A); add("Modal", 0xFF7FEE9F);
+                foreach (var b in BuiltInBrands) add(b.Item2, b.Item3);
                 foreach (var def in Definitions.All) add("Brand." + def.Id, def.ColourDark);
             }
             else
@@ -94,7 +129,7 @@ namespace AIMeter
                 add("Fallback", 0xFFF3F3F3); add("Layer", 0x80FFFFFF);
                 add("Flyout", 0xFFF9F9F9); add("FlyoutStroke", 0x0F000000);
                 add("Caution", 0xFF9D5D00); add("Critical", 0xFFC42B1C); add("Success", 0xFF0F7B0F); add("Info", 0xFF005FB8);
-                add("Claude", 0xFFC2603D); add("OpenAI", 0xFF0E8A5F); add("Copilot", 0xFF8250DF); add("Antigravity", 0xFF1A73E8); add("Grok", 0xFF161616); add("Modal", 0xFF0F6C3F);
+                foreach (var b in BuiltInBrands) add(b.Item2, b.Item4);
                 foreach (var def in Definitions.All) add("Brand." + def.Id, def.ColourLight);
             }
             return d;
