@@ -126,20 +126,22 @@ namespace AIMeter
                 {
                     var pal = Theme.BuildPalette(dark);
                     // Effective track colour: Flyout -> Card -> Track composite.
-                    Color bg = Blend(Blend(((SolidColorBrush)pal["Flyout"]).Color, ((SolidColorBrush)pal["Card"]).Color), ((SolidColorBrush)pal["Track"]).Color);
+                    Color trackBg = Blend(Blend(((SolidColorBrush)pal["Flyout"]).Color, ((SolidColorBrush)pal["Card"]).Color), ((SolidColorBrush)pal["Track"]).Color);
                     foreach (string id in new[] { "claude", "openai", "copilot", "antigravity", "grok", "modal" })
                     {
                         var brush = pal[Ui.BrandBrush(id)] as SolidColorBrush;
                         Assert(brush != null, "Missing brand brush for " + id);
-                        double ratio = Contrast(brush.Color, bg);
+                        double ratio = Theme.ContrastRatio(brush.Color, trackBg);
                         Assert(ratio >= 2.0, "Low track contrast for " + id + (dark ? " (dark)" : " (light)") + ": " + ratio.ToString("0.00"));
                     }
-                    var grok = Ui.Logo("grok", 16, dark) as Border;
-                    var grokText = grok == null ? null : grok.Child as TextBlock;
-                    var grokFg = grokText == null ? null : grokText.Foreground as SolidColorBrush;
-                    var grokBg = pal[Ui.BrandBrush("grok")] as SolidColorBrush;
-                    Assert(grokFg != null && grokBg != null && Contrast(grokFg.Color, grokBg.Color) >= 4.5,
-                        "Low monogram contrast for grok" + (dark ? " (dark)" : " (light)"));
+                    // Verify resolved Border.Background (including opposite palette vs Theme.Dark) on monogram badges.
+                    AssertMonogramContrast("grok", dark, 4.5);
+                    AssertMonogramContrast("modal", dark, 4.5);
+                    AssertMonogramContrast("claude", dark, 4.0);
+                    foreach (var d in Definitions.All)
+                        if (Ui.Logo(d.Id, 16, dark) is Border) AssertMonogramContrast(d.Id, dark, 3.0);
+                    // Default JSON definition colour (#A9ACF5 dark / #5B5FC7 light) also flips foreground cleanly.
+                    Assert(Theme.IsLight(0xFFA9ACF5) && !Theme.IsLight(0xFF5B5FC7), "Default definition colour contrast selection was wrong.");
                 }
             }
             finally
@@ -149,6 +151,23 @@ namespace AIMeter
             }
         }
 
+        private static void AssertMonogramContrast(string id, bool dark, double minRatio)
+        {
+            var host = new Border();
+            host.Resources.MergedDictionaries.Add(Theme.BuildPalette(dark));
+            var badge = Ui.Logo(id, 16, dark) as Border;
+            Assert(badge != null, "Expected a monogram badge for " + id);
+            host.Child = badge;
+            host.Measure(new Size(16, 16));
+            host.Arrange(new Rect(0, 0, 16, 16));
+            var text = badge.Child as TextBlock;
+            var fg = text == null ? null : text.Foreground as SolidColorBrush;
+            var bg = badge.Background as SolidColorBrush;
+            Assert(fg != null && bg != null, "Missing resolved monogram colours for " + id);
+            double ratio = Theme.ContrastRatio(fg.Color, bg.Color);
+            Assert(ratio >= minRatio, "Low monogram contrast for " + id + (dark ? " (dark)" : " (light)") + ": " + ratio.ToString("0.00"));
+        }
+
         private static Color Blend(Color under, Color over)
         {
             double a = over.A / 255.0;
@@ -156,23 +175,6 @@ namespace AIMeter
                 (byte)Math.Round(over.R * a + under.R * (1 - a)),
                 (byte)Math.Round(over.G * a + under.G * (1 - a)),
                 (byte)Math.Round(over.B * a + under.B * (1 - a)));
-        }
-
-        private static double Contrast(Color a, Color b)
-        {
-            double l1 = Luminance(a), l2 = Luminance(b);
-            if (l1 < l2) { double t = l1; l1 = l2; l2 = t; }
-            return (l1 + 0.05) / (l2 + 0.05);
-        }
-
-        private static double Luminance(Color c)
-        {
-            Func<byte, double> ch = v =>
-            {
-                double s = v / 255.0;
-                return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
-            };
-            return 0.2126 * ch(c.R) + 0.7152 * ch(c.G) + 0.0722 * ch(c.B);
         }
 
         private static void ClearCache()
