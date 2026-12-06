@@ -215,6 +215,9 @@ namespace AIMeter
 
         public static ServiceDefinition Get(string id) { return All.FirstOrDefault(d => d.Id == id); }
 
+        /// <summary>Read the definitions again, after the user folder changed.</summary>
+        internal static void Reload() { all = null; }
+
         private static List<ServiceDefinition> Load()
         {
             var byId = new Dictionary<string, ServiceDefinition>();
