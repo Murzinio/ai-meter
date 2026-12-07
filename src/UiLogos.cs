@@ -161,6 +161,7 @@ namespace AIMeter
                 case "antigravity": return "A";
                 case "grok": return "X";   // xAI's initial: "G" already stands for ChatGPT.
                 case "modal": return "Mo"; // "M" is Mistral's monogram in a definition.
+                case "aws-bedrock": return "AWS";
             }
             var def = Definitions.Get(id);
             if (def != null && !string.IsNullOrEmpty(def.Monogram)) return def.Monogram;
