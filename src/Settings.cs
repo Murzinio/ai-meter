@@ -24,6 +24,7 @@ namespace AIMeter
         public bool AntigravityEnabled { get; set; } // Google Antigravity quotas using the CLI's authentication.
         public bool GrokEnabled { get; set; }       // Grok weekly credits using the Grok CLI's authentication.
         public bool ModalEnabled { get; set; }      // Modal workspace spend of the cycle, read with the Modal CLI's own sign-in.
+        public bool QwenEnabled { get; set; }       // Alibaba Qwen Token Plan / Coding Plan quotas, read with the bailian-cli sign-in.
         /// <summary>Definition-based services: id to enabled; missing entries follow local detection.</summary>
         public System.Collections.Generic.Dictionary<string, bool> Services { get; set; }
         public bool FindKeys { get; set; }          // Discover existing API keys in local apps on Windows and WSL.
@@ -156,7 +157,7 @@ namespace AIMeter
         public Settings()
         {
             ClaudeEnabled = ClaudeProvider.Detected(); ClaudeLiveUsage = true; ClaudeShowChat = true; ClaudeShowCode = true; ClaudeShowCowork = true;
-            OpenAIEnabled = CodexProvider.Detected(); OpenAIShowChat = true; CopilotEnabled = false; LocalEnabled = true; LocalAgents = true; ExpandedLocal = true;
+            OpenAIEnabled = CodexProvider.Detected(); OpenAIShowChat = true; CopilotEnabled = false; QwenEnabled = false; LocalEnabled = true; LocalAgents = true; ExpandedLocal = true;
             WslDistro = DefaultWslDistro(); WslUser = Environment.UserName;
             Services = new System.Collections.Generic.Dictionary<string, bool>(); ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
             DesktopWidget = false; DesktopX = double.MinValue; DesktopY = double.MinValue;   // The taskbar pill is the default surface; the desktop widget is optional.

@@ -32,6 +32,7 @@ namespace AIMeter
             yield return new Service { Id = "antigravity", Name = "Google Antigravity", Logo = Ui.Logo("antigravity", 28), On = S.AntigravityEnabled, Set = v => S.AntigravityEnabled = v };
             yield return new Service { Id = "grok", Name = "Grok", Logo = Ui.Logo("grok", 28), On = S.GrokEnabled, Set = v => S.GrokEnabled = v };
             yield return new Service { Id = "modal", Name = "Modal", Logo = Ui.Logo("modal", 28), On = S.ModalEnabled, Set = v => S.ModalEnabled = v };
+            yield return new Service { Id = "qwen", Name = "Alibaba · Qwen Token Plan", Logo = Ui.Logo("qwen", 28), On = S.QwenEnabled, Set = v => S.QwenEnabled = v };
             foreach (var def in Definitions.All)
             {
                 var d = def;
@@ -176,6 +177,8 @@ namespace AIMeter
                     return Found(GrokProvider.Detected()) + L.T("Weekly credits of your Grok subscription, as grok.com shows them, read with the Grok CLI sign-in.");
                 case "modal":
                     return Found(ModalProvider.Detected()) + L.T("Spending of your Modal workspace this month, read with the Modal CLI");
+                case "qwen":
+                    return Found(QwenProvider.Detected()) + L.T("5-hour, weekly and monthly quotas of your Alibaba Qwen Token Plan / Coding Plan, read with the bailian-cli");
                 case "local":
                     return L.T("Models loaded by Ollama, LM Studio, llama.cpp, llama-swap and vLLM, on Windows and in WSL: video memory, context and requests in progress");
             }
@@ -229,6 +232,10 @@ namespace AIMeter
                     rows.Add(Row(null, L.T("Modal CLI sign-in"),
                         L.T("Uses the Modal CLI token saved in ~/.modal.toml by 'modal setup'."), null));
                     rows.Add(BudgetRow("modal", monthOnly: true));
+                    break;
+                case "qwen":
+                    rows.Add(Row(null, L.T("Bailian CLI sign-in"),
+                        L.T("Uses the console ticket of bailian-cli, created by 'bl auth login --oauth --console-site international'."), null));
                     break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
@@ -443,6 +450,7 @@ namespace AIMeter
                 case "antigravity": return AntigravityProvider.Detected();
                 case "grok": return GrokProvider.Detected();
                 case "modal": return ModalProvider.Detected();
+                case "qwen": return QwenProvider.Detected();
             }
             var d = Definitions.Get(id);
             return d != null && d.Detected();
