@@ -144,7 +144,7 @@ namespace AIMeter
                 : Brushes.White;
             b.Child = new TextBlock
             {
-                Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 1 ? 0.44 : 0.58),
+                Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 2 ? 0.32 : text.Length > 1 ? 0.44 : 0.58),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
             return b;

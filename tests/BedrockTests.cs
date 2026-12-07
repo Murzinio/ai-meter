@@ -29,6 +29,10 @@ namespace AIMeter
             test("Cost Explorer parses zero, non-zero, currency and the estimated flag, and rejects invalid answers", CostExplorerParse);
             test("Cost Explorer pagination is partial, and its filter is the SERVICE 'Amazon Bedrock'", CostExplorerFilter);
             test("The spend cache round-trips per profile and its region/month scope is checked", SpendCache);
+            test("Refresh runs billing without metrics, uses CLI API options, spaces charged calls and renews after 24h", RefreshFlow);
+            test("Failed/partial reads retain cached data and profile/region changes clear it", ScopeAndFailures);
+            test("Failed billing attempts are spaced across restarts", BillingFailures);
+            test("Bad settings never fall back to another AWS account", InvalidSettingsFlow);
             test("Count rows are six NoBar windows with count units and compact right text", CountRows);
         }
 
@@ -95,7 +99,7 @@ namespace AIMeter
 
         private static void NamespaceDedup()
         {
-            // One series per dimensionless query, summed; a second result with the same id still sums, never duplicates by dimension.
+            // One series per dimensionless query; duplicate ids and mismatched arrays mark the answer incomplete.
             string json = Response(
                 Result("q_invocations", "Complete", new[] { "2026-12-07T00:00:00Z" }, new double[] { 2 }),
                 Result("q_invocations", "Complete", new[] { "2026-12-07T00:00:00Z" }, new double[] { 3 }),
@@ -105,7 +109,7 @@ namespace AIMeter
                 Result("q_mantle_input", "Complete", new[] { "2026-12-07T00:00:00Z" }, new double[] { 1 }),
                 Result("q_mantle_output", "Complete", new[] { "2026-12-07T00:00:00Z" }, new double[] { 1 }));
             var t = BedrockProvider.ParseMetricData(json, Now);
-            Assert(t != null && t.RequestsToday == 6, "Same-id series did not sum: " + t.RequestsToday);
+            Assert(t != null && t.RequestsToday == 3, "Same-id series did not sum: " + t.RequestsToday);
             Assert(t.Partial, "A values/timestamps length mismatch was not marked partial.");
         }
 
@@ -182,22 +186,22 @@ namespace AIMeter
                 Result("q_mantle_input", "Complete", new[] { "2026-12-01T00:00:00Z" }, new double[] { 1 }),
                 Result("q_mantle_output", "Complete", new[] { "2026-12-01T00:00:00Z" }, new double[] { 1 }));
             var t = BedrockProvider.ParseMetricData(json, first);
-            Assert(t.RequestsToday == 3 && t.RequestsMonth == 13, "Yesterday leaked into today at the month boundary: " + t.RequestsToday + "/" + t.RequestsMonth);
+            Assert(t.RequestsToday == 3 && t.RequestsMonth == 3, "Yesterday leaked into today at the month boundary: " + t.RequestsToday + "/" + t.RequestsMonth);
             var s = new Settings { AwsBedrockProfile = "a", AwsBedrockRegion = "us-east-1" };
-            Assert(BedrockProvider.KeyOf(s).EndsWith("|2026-12", StringComparison.Ordinal), "The cache key does not carry the UTC month.");
+            Assert(BedrockProvider.KeyOf(s).EndsWith("|" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.Ordinal), "The cache key does not carry the UTC month.");
         }
 
         private static void Validation()
         {
-            Assert(BedrockProvider.ValidProfile("t3-ergo") && BedrockProvider.ValidProfile("default"), "A normal profile was rejected.");
+            Assert(BedrockProvider.ValidProfile("example-profile") && BedrockProvider.ValidProfile("default"), "A normal profile was rejected.");
             Assert(!BedrockProvider.ValidProfile("a; rm -rf") && !BedrockProvider.ValidProfile("x\"--profile") && !BedrockProvider.ValidProfile("") && !BedrockProvider.ValidProfile(null), "An unsafe profile was accepted.");
             Assert(BedrockProvider.ValidRegion("us-east-1") && BedrockProvider.ValidRegion("eu-north-1") && BedrockProvider.ValidRegion("us-gov-west-1"), "A normal region was rejected.");
             Assert(!BedrockProvider.ValidRegion("us-east-1 --profile x") && !BedrockProvider.ValidRegion("") && !BedrockProvider.ValidRegion("US-EAST-1") && !BedrockProvider.ValidRegion(null), "An unsafe region was accepted.");
-            Assert(BedrockProvider.Quote("a\"b") == "\"a\"\"b\"", "Quoting is wrong: " + BedrockProvider.Quote("a\"b"));
+            Assert(BedrockProvider.Quote("a\"b") == "\"a\\\"b\"", "Quoting is wrong: " + BedrockProvider.Quote("a\"b"));
             var s = new Settings { AwsBedrockProfile = " bad;profile ", AwsBedrockRegion = "us-east-1;--x" };
             Assert(BedrockProvider.ProfileOf(s) == null && BedrockProvider.RegionOf(s) == null, "Invalid settings values were passed through.");
-            s.AwsBedrockProfile = " t3-ergo "; s.AwsBedrockRegion = " eu-north-1 ";
-            Assert(BedrockProvider.ProfileOf(s) == "t3-ergo" && BedrockProvider.RegionOf(s) == "eu-north-1", "Valid values were not trimmed through.");
+            s.AwsBedrockProfile = " example-profile "; s.AwsBedrockRegion = " eu-north-1 ";
+            Assert(BedrockProvider.ProfileOf(s) == "example-profile" && BedrockProvider.RegionOf(s) == "eu-north-1", "Valid values were not trimmed through.");
         }
 
         private static void SettingsDefaults()
@@ -210,7 +214,7 @@ namespace AIMeter
         private static void CostExplorerParse()
         {
             var now = Now;
-            var zero = BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":[{\"TimePeriod\":{\"Start\":\"2026-12-01\",\"End\":\"2026-12-08\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"0\",\"Unit\":\"USD\"}},\"Groups\":[],\"Estimated\":true}]}", now, "t3-ergo", "eu-north-1");
+            var zero = BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":[{\"TimePeriod\":{\"Start\":\"2026-12-01\",\"End\":\"2026-12-08\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"0\",\"Unit\":\"USD\"}},\"Groups\":[],\"Estimated\":true}]}", now, "example-profile", "eu-north-1");
             Assert(zero != null && zero.Amount == 0 && zero.Currency == "USD" && zero.Estimated && zero.Month == "2026-12", "A zero estimated USD answer did not parse.");
             var multi = BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":["
                 + "{\"TimePeriod\":{\"Start\":\"2026-12-01\",\"End\":\"2026-12-02\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"1.25\",\"Unit\":\"USD\"}},\"Estimated\":false},"
@@ -237,11 +241,11 @@ namespace AIMeter
         {
             var reading = new BedrockProvider.SpendReading
             {
-                Profile = "t3-ergo", Region = "eu-north-1", Month = "2026-12", Currency = "USD",
+                Profile = "example-profile", Region = "eu-north-1", Month = "2026-12", Currency = "USD",
                 Amount = 0.42, Estimated = true, FetchedUtc = Now,
             };
             BedrockProvider.WriteSpendCache(reading, Now);
-            var cache = BedrockProvider.ReadSpendCache("t3-ergo");
+            var cache = BedrockProvider.ReadSpendCache("example-profile");
             Assert(cache != null && cache.Reading != null, "The spend cache did not round-trip.");
             Assert(cache.Reading.Amount == 0.42 && cache.Reading.Region == "eu-north-1" && cache.Reading.Month == "2026-12" && cache.Reading.Estimated,
                 "The cached reading lost fields.");
@@ -249,6 +253,88 @@ namespace AIMeter
             // A reading of another region or month must not be shown under the current one.
             Assert(cache.Reading.Region != "us-east-1" || cache.Reading.Month != "2027-01", "Scope check is broken.");
             Assert(BedrockProvider.ReadSpendCache("other-profile") == null, "Another profile saw this profile's cache.");
+        }
+
+        private static void RefreshFlow()
+        {
+            var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "refresh-test", AwsBedrockRegion = "eu-north-1", AwsBedrockSpendEnabled = true };
+            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe" };
+            int billingCalls = 0, metricCalls = 0;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                Assert(args.Contains("--output json") && args.Contains("--no-cli-pager") && args.Contains("--no-paginate"), "CLI output/pagination depends on user defaults.");
+                if (args.StartsWith("ce "))
+                {
+                    billingCalls++;
+                    Assert(args.Contains("--time-period") && !args.Contains("--start "), "Invalid Cost Explorer time options.");
+                    return new BedrockProvider.RunResult { Started = true, Exit = 0, Out = "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"2.5\",\"Unit\":\"USD\"}},\"Estimated\":true}]}" };
+                }
+                metricCalls++;
+                return new BedrockProvider.RunResult { Started = true, Exit = 0, Out = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new string[0], new double[0])).ToArray()) };
+            };
+            var probe = new Probe(settings) { AllowNetwork = true };
+            var state = provider.Collect(probe);
+            Assert(billingCalls == 1 && metricCalls == 1 && state.Usage != null && state.Usage.Windows.Count == 1 && state.Usage.Windows[0].Amount == 2.5, "Spend was hidden/skipped when CloudWatch had no datapoints.");
+            provider.InvalidateNetwork(); provider.Collect(probe);
+            Assert(billingCalls == 1, "Manual refresh made another charged call.");
+            var other = new BedrockProvider { LocateCli = provider.LocateCli, Execute = provider.Execute };
+            other.Collect(probe);
+            Assert(billingCalls == 1, "Restart ignored the billing cache.");
+            var old = BedrockProvider.ReadSpendCache("refresh-test").Reading;
+            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-25));
+            other.InvalidateNetwork(); other.Collect(probe);
+            Assert(billingCalls == 2, "A successful reading never refreshed after 24 hours.");
+            settings.AwsBedrockSpendEnabled = false;
+            var off = other.Collect(new Probe(settings) { AllowNetwork = false });
+            Assert(off.Usage == null || off.Usage.Windows.Count == 0, "Turning off spend left its row visible.");
+            Assert(BedrockProvider.ReadSpendCache(null) == null, "Default chain cache collided with a named profile.");
+        }
+
+        private static void ScopeAndFailures()
+        {
+            var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "scope-test", AwsBedrockRegion = "us-east-1" };
+            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe" };
+            string now = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            string answer = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new[] { now }, new double[] { 10 })).ToArray());
+            provider.Execute = (exe, args, timeout) => new BedrockProvider.RunResult { Started = true, Exit = 0, Out = answer };
+            var probe = new Probe(settings) { AllowNetwork = true };
+            var good = provider.Collect(probe);
+            Assert(good.Usage != null && good.Usage.Source == "live", "Initial complete reading missing.");
+            answer = answer.Replace("Complete", "PartialData");
+            provider.InvalidateNetwork(); var partial = provider.Collect(probe);
+            Assert(partial.Usage.Source == "cache" && partial.Notice.Contains("incomplete"), "Incomplete metrics replaced/relabeled a complete reading.");
+            provider.Execute = (exe, args, timeout) => new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
+            provider.InvalidateNetwork(); var failed = provider.Collect(probe);
+            Assert(failed.Usage.Source == "cache" && failed.Notice.Contains("cloudwatch:GetMetricData"), "Permission error lost the cached reading or its notice.");
+            settings.AwsBedrockRegion = "eu-north-1";
+            var changed = provider.Collect(new Probe(settings) { AllowNetwork = false });
+            Assert(changed.Usage == null, "Old region's data leaked into the new selection.");
+        }
+
+        private static void BillingFailures()
+        {
+            var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "billing-failure-test", AwsBedrockRegion = "us-east-1", AwsBedrockSpendEnabled = true };
+            int billingCalls = 0;
+            Func<string, string, int, BedrockProvider.RunResult> run = (exe, args, timeout) =>
+            {
+                if (args.StartsWith("ce ")) billingCalls++;
+                return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" };
+            };
+            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe", Execute = run };
+            var probe = new Probe(settings) { AllowNetwork = true };
+            var state = provider.Collect(probe);
+            Assert(billingCalls == 1 && state.Notice.Contains("Cost Explorer"), "Billing failure was not reported.");
+            new BedrockProvider { LocateCli = provider.LocateCli, Execute = run }.Collect(probe);
+            Assert(billingCalls == 1, "Restart retried a charged failed billing request within 24h.");
+        }
+
+        private static void InvalidSettingsFlow()
+        {
+            var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "invalid profile", AwsBedrockRegion = "us-east-1" };
+            int calls = 0;
+            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe", Execute = (exe, args, timeout) => { calls++; return new BedrockProvider.RunResult(); } };
+            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            Assert(calls == 0 && state.Notice != null && state.Usage == null, "Invalid profile silently selected the default account.");
         }
 
         private static void CountRows()
@@ -263,7 +349,7 @@ namespace AIMeter
             Assert(u.Windows[3].RightText == "2.5M", "Compact token text is wrong: " + u.Windows[3].RightText);
             Assert(BedrockProvider.CountText(950) == "950" && BedrockProvider.CountText(12300) == "12.3K", "Count text is wrong.");
             var spend = BedrockProvider.SpendWindow(new BedrockProvider.SpendReading { Profile = "", Region = "us-east-1", Month = "2026-12", Currency = "USD", Amount = 0, Estimated = true, FetchedUtc = Now });
-            Assert(spend.NoBar && spend.AmountUnit == "USD" && spend.IsEstimated && spend.RightText.Contains("estimated"), "The spend row lost its currency or estimated flag: " + spend.RightText);
+            Assert(spend.NoBar && spend.AmountUnit == "USD" && spend.IsEstimated && spend.Detail != null, "The spend row lost its currency or estimated flag: " + spend.RightText);
         }
     }
 }
