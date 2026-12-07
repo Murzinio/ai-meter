@@ -32,6 +32,7 @@ namespace AIMeter
             yield return new Service { Id = "antigravity", Name = "Google Antigravity", Logo = Ui.Logo("antigravity", 28), On = S.AntigravityEnabled, Set = v => S.AntigravityEnabled = v };
             yield return new Service { Id = "grok", Name = "Grok", Logo = Ui.Logo("grok", 28), On = S.GrokEnabled, Set = v => S.GrokEnabled = v };
             yield return new Service { Id = "modal", Name = "Modal", Logo = Ui.Logo("modal", 28), On = S.ModalEnabled, Set = v => S.ModalEnabled = v };
+            yield return new Service { Id = "aws-bedrock", Name = "Amazon Bedrock", Logo = Ui.Logo("aws-bedrock", 28), On = S.AwsBedrockEnabled, Set = v => S.AwsBedrockEnabled = v };
             foreach (var def in Definitions.All)
             {
                 var d = def;
@@ -176,6 +177,8 @@ namespace AIMeter
                     return Found(GrokProvider.Detected()) + L.T("Weekly credits of your Grok subscription, as grok.com shows them, read with the Grok CLI sign-in.");
                 case "modal":
                     return Found(ModalProvider.Detected()) + L.T("Spending of your Modal workspace this month, read with the Modal CLI");
+                case "aws-bedrock":
+                    return Found(BedrockProvider.Detected()) + L.T("Requests and tokens of your Amazon Bedrock usage this month, read with the AWS CLI");
                 case "local":
                     return L.T("Models loaded by Ollama, LM Studio, llama.cpp, llama-swap and vLLM, on Windows and in WSL: video memory, context and requests in progress");
             }
@@ -229,6 +232,17 @@ namespace AIMeter
                     rows.Add(Row(null, L.T("Modal CLI sign-in"),
                         L.T("Uses the Modal CLI token saved in ~/.modal.toml by 'modal setup'."), null));
                     rows.Add(BudgetRow("modal", monthOnly: true));
+                    break;
+                case "aws-bedrock":
+                    rows.Add(Row(null, L.T("AWS CLI profile"),
+                        L.T("The profile the AWS CLI signs with. Leave empty to use the AWS default credential chain (~/.aws, SSO, environment). AI Meter never reads the credentials."),
+                        TextOption(S.AwsBedrockProfile, v => { S.AwsBedrockProfile = v; Changed(); C.RefreshNow(); })));
+                    rows.Add(Row(null, L.T("AWS region"),
+                        L.T("The region whose Bedrock usage is read, for example us-east-1 or eu-north-1"),
+                        TextOption(S.AwsBedrockRegion, v => { S.AwsBedrockRegion = v; Changed(); C.RefreshNow(); })));
+                    rows.Add(Row(null, L.T("Account-wide spend this month"),
+                        L.T("Cost Explorer's Bedrock cost of the whole account for the current month, from the us-east-1 endpoint. Each query costs $0.01 and lags at least a day; read at most once per 24 hours. Off by default."),
+                        Toggle(S.AwsBedrockSpendEnabled, v => { S.AwsBedrockSpendEnabled = v; Changed(); C.RefreshNow(); })));
                     break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
@@ -300,6 +314,23 @@ namespace AIMeter
                         saved ? Button(L.T("Remove"), () => { ApiKeys.Remove(d.Id + "." + slot); C.RefreshNow(); Build(); }, false)
                               : Button(L.T("Add key…"), () => C.EnterApiKey(d, slot), true)));
                 }
+        }
+
+        /// <summary>An editable text option (profile, region): saved on Enter or when the box loses focus.</summary>
+        private FrameworkElement TextOption(string value, Action<string> save)
+        {
+            var box = new TextBox { Width = 140, FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0), Text = value ?? "" };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
+            var frame = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1, 1, 1, 2), Padding = new Thickness(10, 5, 10, 5), Child = box };
+            frame.SetResourceReference(Border.BackgroundProperty, "Control");
+            frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            box.GotKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            box.LostKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            Action commit = () => { string v = box.Text.Trim(); if (v != (value ?? "")) save(v); };
+            box.LostFocus += (o, e) => commit();
+            box.KeyDown += (o, e) => { if (e.Key == Key.Enter) commit(); };
+            return frame;
         }
 
         /// <summary>Edit a credit service's budget amount and period; an empty amount disables it.</summary>
@@ -443,6 +474,7 @@ namespace AIMeter
                 case "antigravity": return AntigravityProvider.Detected();
                 case "grok": return GrokProvider.Detected();
                 case "modal": return ModalProvider.Detected();
+                case "aws-bedrock": return BedrockProvider.Detected();
             }
             var d = Definitions.Get(id);
             return d != null && d.Detected();

@@ -24,6 +24,13 @@ namespace AIMeter
         public bool AntigravityEnabled { get; set; } // Google Antigravity quotas using the CLI's authentication.
         public bool GrokEnabled { get; set; }       // Grok weekly credits using the Grok CLI's authentication.
         public bool ModalEnabled { get; set; }      // Modal workspace spend of the cycle, read with the Modal CLI's own sign-in.
+        public bool AwsBedrockEnabled { get; set; } // Amazon Bedrock usage counts, read with the AWS CLI's own credentials (CloudWatch GetMetricData).
+        /// <summary>The AWS CLI profile to read with; empty is the AWS default credential chain.</summary>
+        public string AwsBedrockProfile { get; set; }
+        /// <summary>The AWS region whose CloudWatch metrics are read; required, "us-east-1" by default.</summary>
+        public string AwsBedrockRegion { get; set; }
+        /// <summary>Opt-in: also read the account-wide Bedrock spend of the month from Cost Explorer (each call costs $0.01, refreshed at most daily).</summary>
+        public bool AwsBedrockSpendEnabled { get; set; }
         /// <summary>Definition-based services: id to enabled; missing entries follow local detection.</summary>
         public System.Collections.Generic.Dictionary<string, bool> Services { get; set; }
         public bool FindKeys { get; set; }          // Discover existing API keys in local apps on Windows and WSL.
@@ -157,6 +164,7 @@ namespace AIMeter
         {
             ClaudeEnabled = ClaudeProvider.Detected(); ClaudeLiveUsage = true; ClaudeShowChat = true; ClaudeShowCode = true; ClaudeShowCowork = true;
             OpenAIEnabled = CodexProvider.Detected(); OpenAIShowChat = true; CopilotEnabled = false; LocalEnabled = true; LocalAgents = true; ExpandedLocal = true;
+            AwsBedrockEnabled = false; AwsBedrockProfile = ""; AwsBedrockRegion = "us-east-1"; AwsBedrockSpendEnabled = false;
             WslDistro = DefaultWslDistro(); WslUser = Environment.UserName;
             Services = new System.Collections.Generic.Dictionary<string, bool>(); ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
             DesktopWidget = false; DesktopX = double.MinValue; DesktopY = double.MinValue;   // The taskbar pill is the default surface; the desktop widget is optional.
@@ -289,6 +297,8 @@ namespace AIMeter
 
             if (string.IsNullOrEmpty(s.WslDistro) || IsDockerDistro(s.WslDistro)) s.WslDistro = DefaultWslDistro();
             if (string.IsNullOrEmpty(s.WslUser)) s.WslUser = Environment.UserName;
+            if (s.AwsBedrockProfile == null) s.AwsBedrockProfile = "";
+            if (string.IsNullOrEmpty(s.AwsBedrockRegion)) s.AwsBedrockRegion = "us-east-1";
             if (s.Services == null) s.Services = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.ExpandedServices == null) s.ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.NotifyResets == null) s.NotifyResets = new System.Collections.Generic.Dictionary<string, bool>();
