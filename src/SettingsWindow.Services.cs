@@ -233,6 +233,10 @@ namespace AIMeter
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
                         Toggle(S.LocalAgents, v => { S.LocalAgents = v; Changed(); })));
+                    rows.Add(Row(null, L.T("llama.cpp monitoring"),
+                        L.T("Slots adds context usage during active requests. If a request ends just before a slot check, the check can reset the idle timer or wake the model. Passive checks read request counts from metrics without affecting sleep."),
+                        Combo(new[] { Tuple.Create("slots", L.T("Slots")), Tuple.Create("passive", L.T("Passive checks")) },
+                            S.LocalPassiveMonitoring ? "passive" : "slots", v => { S.LocalPassiveMonitoring = v == "passive"; Changed(); })));
                     break;
                 default:
                     AddKeyRows(rows, Definitions.Get(id));

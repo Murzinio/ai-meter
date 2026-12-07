@@ -1157,7 +1157,11 @@ namespace AIMeter
                     if (m.PlacementKnown) d["on_disk_bytes_estimate"] = m.OnDisk;
                     if (m.Segments != null) Segments(d, m.Segments);
                     if (m.Context > 0) d["context_tokens"] = m.Context;
-                    if (m.Slots > 0) { d["busy_requests"] = m.Busy; d["slots"] = m.Slots; }
+                    if (m.Slots > 0)
+                    {
+                        d["slots"] = m.Slots;
+                        if (m.Busy.HasValue) d["busy_requests"] = m.Busy.Value;
+                    }
                     list.Add(d);
                 }
             return list;

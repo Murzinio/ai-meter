@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -10,14 +11,17 @@ using System.Threading;
 
 namespace AIMeter
 {
-    /// <summary>
-    /// Servers that are not text engines AI Meter knows by name: ComfyUI, recognised by its own interface, and any
-    /// server that only answers the common /v1/models, shown while its process holds memory worth a model.
-    /// </summary>
+    /// <summary>Local server recognition and passive refreshes over loopback HTTP.</summary>
     internal static class LocalServerTests
     {
         internal static void Register(Action<string, Action> test)
         {
+            test("llama.cpp uses slots by default and passive checks omit slot detail", LlamaCppModes);
+            test("llama.cpp skips slot reads without confirmed activity and slot support", LlamaCppSlotGuards);
+            test("llama.cpp builds without idle sleep keep slot activity in Slots mode", LlamaCppBeforeSleep);
+            test("llama.cpp collection scrapes metrics once and only when safe", LlamaCppCollection);
+            test("llama.cpp router refresh leaves sleeping and unloaded workers alone", LlamaRouter);
+            test("llama-swap refresh reads its llama.cpp upstream directly and passively", LlamaSwap);
             test("ComfyUI is recognised by its own interface and read without starting work", ComfyUi);
             test("A server known only by /v1/models is one entry, and says what its model gives when it states it", CommonInterface);
             test("A server found only by the common interface is shown only while it holds memory worth a model", WorthShowing);
@@ -26,7 +30,7 @@ namespace AIMeter
 
         private static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
 
-        /// <summary>A loopback server that answers each path with its JSON and any other with 404, until disposed.</summary>
+        /// <summary>A loopback server that returns the configured response for each path, or 404.</summary>
         private sealed class Routes : IDisposable
         {
             private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
@@ -70,6 +74,179 @@ namespace AIMeter
             }
 
             public void Dispose() { listener.Stop(); thread.Join(4000); }
+
+            public void AssertAsked(params string[] expected)
+            {
+                lock (Asked)
+                    Assert(Asked.SequenceEqual(expected.Select(path => "GET " + path)), "Unexpected requests: " + string.Join(", ", Asked));
+            }
+        }
+
+        private const string LlamaProps = "{\"build_info\":\"b10519-947fd9bb\",\"model_alias\":\"tiny.gguf\",\"total_slots\":4,"
+            + "\"default_generation_settings\":{\"n_ctx\":128},\"endpoint_slots\":true,\"endpoint_metrics\":true,\"is_sleeping\":false}";
+        private const string LlamaMetrics = "llamacpp:requests_processing 2\nllamacpp:requests_deferred 3\nllamacpp:predicted_tokens_seconds 42.5\n";
+        private const string LlamaSlots = "[{\"is_processing\":true,\"n_ctx\":128,\"n_prompt_tokens\":100},"
+            + "{\"is_processing\":true,\"n_ctx\":128,\"n_past\":80,\"next_token\":[{\"n_decoded\":12}]},"
+            + "{\"is_processing\":false,\"n_ctx\":128,\"n_prompt_tokens\":120}]";
+
+        private static void LlamaCppModes()
+        {
+            var settings = Json.Deserialize<Settings>("{}");
+            Assert(!settings.LocalPassiveMonitoring, "Settings saved before this option was added should default to Slots.");
+            var provider = new LocalProvider(settings);
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", LlamaProps }, { "/metrics", LlamaMetrics }, { "/slots", LlamaSlots } }))
+            {
+                var m = provider.LlamaCpp(server.Port);
+                Assert(m.Name == "tiny" && m.Context == 128 && m.Slots == 4, "Configured context and slot capacity should come from /props.");
+                Assert(m.Busy == 2 && m.ContextUsed == 100 && m.Segments.TokensPerSecond == 42.5, "Slots mode should report context from the fullest active slot.");
+                settings.LocalPassiveMonitoring = true;
+                var passive = provider.LlamaCpp(server.Port);
+                Assert(passive.Busy == 2 && passive.ContextUsed == 0 && passive.Segments.TokensPerSecond == 42.5, "Passive mode should report activity and speed.");
+                Assert(Json.Deserialize<Settings>(Json.Serialize(settings)).LocalPassiveMonitoring, "Passive mode should survive a settings round trip.");
+                server.AssertAsked("/props", "/metrics", "/slots", "/props", "/metrics");
+            }
+        }
+
+        private static void LlamaCppSlotGuards()
+        {
+            var provider = new LocalProvider(Settings.Current);
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", LlamaProps }, { "/metrics", "llamacpp:requests_processing 0\nllamacpp:requests_deferred 3\n" } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == 0, "A reported zero should be preserved, even with deferred requests.");
+                server.AssertAsked("/props", "/metrics");
+            }
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", LlamaProps } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == null, "Unavailable metrics should leave the count unknown.");
+                server.AssertAsked("/props", "/metrics");
+            }
+            using (var server = new Routes(new Dictionary<string, string>
+            {
+                { "/props", LlamaProps.Replace("\"endpoint_slots\":true", "\"endpoint_slots\":false") }, { "/metrics", LlamaMetrics },
+            }))
+            {
+                var m = provider.LlamaCpp(server.Port);
+                Assert(m.Busy == 2 && m.ContextUsed == 0, "A server with slots disabled should still report passive activity.");
+                server.AssertAsked("/props", "/metrics");
+            }
+            foreach (var props in new[]
+            {
+                LlamaProps.Replace("\"endpoint_metrics\":true", "\"endpoint_metrics\":false"),
+                LlamaProps.Replace("\"endpoint_metrics\":true,", ""),
+                LlamaProps.Replace("b10519-947fd9bb", "b10518-abcdef0"),
+                LlamaProps.Replace("\"is_sleeping\":false", "\"is_sleeping\":true"),
+            })
+                using (var server = new Routes(new Dictionary<string, string> { { "/props", props }, { "/metrics", LlamaMetrics } }))
+                {
+                    var m = provider.LlamaCpp(server.Port);
+                    Assert(m.Busy == null && m.ContextUsed == 0 && m.Slots == 4, "Activity should be unknown while slot capacity is available.");
+                    if (props.Contains("\"is_sleeping\":true")) Assert(m.Detail == L.T("sleeping"), "The model's sleep state should come from /props.");
+                    server.AssertAsked("/props");
+                }
+        }
+
+        private static void LlamaCppBeforeSleep()
+        {
+            var settings = Settings.Current;
+            var provider = new LocalProvider(settings);
+            string legacy = LlamaProps.Replace("b10519-947fd9bb", "b7491-abcdef0").Replace(",\"is_sleeping\":false", "");
+            string noEndpoints = legacy.Replace(",\"endpoint_slots\":true,\"endpoint_metrics\":true", "");
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", noEndpoints }, { "/slots", LlamaSlots } }))
+            {
+                var m = provider.LlamaCpp(server.Port);
+                Assert(m.Busy == 2 && m.ContextUsed == 100 && m.Slots == 4, "A server that cannot sleep should report activity and context from /slots.");
+                server.AssertAsked("/props", "/slots");
+            }
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", legacy }, { "/metrics", "llamacpp:requests_processing 0\n" }, { "/slots", LlamaSlots } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == 0, "Idle metrics should be kept.");
+                server.AssertAsked("/props", "/metrics");
+            }
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", legacy.Replace("\"endpoint_slots\":true", "\"endpoint_slots\":false") } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == null, "Disabled slots and missing metrics should leave activity unknown.");
+                server.AssertAsked("/props", "/metrics");
+            }
+            settings.LocalPassiveMonitoring = true;
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", noEndpoints }, { "/slots", LlamaSlots } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == null, "Passive checks should not read slots.");
+                server.AssertAsked("/props");
+            }
+        }
+
+        private static void LlamaRouter()
+        {
+            const string catalog = "{\"data\":[{\"id\":\"active/model\",\"status\":{\"value\":\"loaded\"}},"
+                + "{\"id\":\"asleep\",\"status\":{\"value\":\"sleeping\"}},{\"id\":\"absent\",\"status\":{\"value\":\"unloaded\"}},"
+                + "{\"id\":\"starting\",\"status\":{\"value\":\"loading\"}},{\"id\":\"late\",\"status\":{\"value\":\"loaded\"}}]}";
+            const string active = "?model=active%2Fmodel&autoload=false";
+            const string late = "?model=late&autoload=false";
+            using (var server = new Routes(new Dictionary<string, string>
+            {
+                { "/models", catalog }, { "/props" + active, LlamaProps }, { "/metrics" + active, LlamaMetrics }, { "/slots" + active, LlamaSlots },
+                { "/props" + late, LlamaProps.Replace("\"is_sleeping\":false", "\"is_sleeping\":true") },
+            }))
+            {
+                var models = new LocalProvider(Settings.Current).LlamaRouter(server.Port);
+                Assert(models.Select(m => m.Name).SequenceEqual(new[] { "active/model", "asleep", "starting", "late" }), "The router catalog should omit the unloaded model.");
+                Assert(models[0].Busy == 2 && models[0].ContextUsed == 100 && models[1].Detail == L.T("sleeping") && models[1].Busy == null
+                    && models[2].Detail == L.T("loading") && models[3].Detail == L.T("sleeping") && models[3].Busy == null,
+                    "The router should retain activity and model state even if a worker sleeps between catalog and properties reads.");
+                server.AssertAsked("/models", "/props" + active, "/metrics" + active, "/slots" + active, "/props" + late);
+            }
+        }
+
+        private static void LlamaCppCollection()
+        {
+            Settings.Current.LocalPassiveMonitoring = true;
+            string beforeSleep = LlamaProps.Replace("b10519-947fd9bb", "b7491-abcdef0").Replace(",\"is_sleeping\":false", "");
+            var cases = new[]
+            {
+                new { Props = LlamaProps, Metrics = true },
+                new { Props = LlamaProps.Replace("\"is_sleeping\":false", "\"is_sleeping\":true"), Metrics = false },
+                new { Props = LlamaProps.Replace("b10519-947fd9bb", "b10518-abcdef0"), Metrics = false },
+                new { Props = beforeSleep, Metrics = true },
+                new { Props = beforeSleep.Replace("b7491-abcdef0", "b0-unknown"), Metrics = false },
+            };
+            string[] discovery = { "/", "/api/extra/version", "/lmstudio-greeting", "/", "/running", "/props" };
+            using (var process = Process.GetCurrentProcess())
+                foreach (var sample in cases)
+                    using (var server = new Routes(new Dictionary<string, string> { { "/props", sample.Props }, { "/metrics", LlamaMetrics } }))
+                    {
+                        var probe = new Probe(Settings.Current);
+                        probe.Procs[(uint)process.Id] = "llama-server.exe";
+                        var provider = new LocalProvider(Settings.Current);
+                        var model = provider.Collect(probe).Models.Single(m => m.Port == server.Port);
+                        Assert(sample.Metrics ? model.Busy == 2 && model.Segments.TokensPerSecond == 42.5
+                            : model.Busy == null && model.Segments == null, "The collection did not respect metric availability.");
+                        string[] refresh = sample.Metrics ? new[] { "/props", "/metrics" } : new[] { "/props" };
+                        provider.Collect(probe);
+                        server.AssertAsked(discovery.Concat(refresh).Concat(refresh).ToArray());
+                    }
+        }
+
+        private static void LlamaSwap()
+        {
+            Settings.Current.LocalPassiveMonitoring = true;
+            using (var worker = new Routes(new Dictionary<string, string> { { "/props", LlamaProps }, { "/metrics", LlamaMetrics } }))
+            using (var swap = new Routes(new Dictionary<string, string>
+            {
+                { "/running", "{\"running\":[{\"model\":\"tiny\",\"state\":\"ready\",\"proxy\":\"http://127.0.0.1:" + worker.Port + "\"}]}" },
+            }))
+            {
+                var provider = new LocalProvider(Settings.Current);
+                Assert(provider.LlamaSwap(swap.Port).Single().Busy == 2, "llama-swap should use its upstream's passive metrics.");
+                // Discovery runs only once. Subsequent refreshes go straight to the upstream's safe endpoints.
+                lock (worker.Asked)
+                {
+                    Assert(!worker.Asked.Any(path => path.StartsWith("GET /slots", StringComparison.Ordinal)), "Upstream discovery queried slots.");
+                    worker.Asked.Clear();
+                }
+                Assert(provider.LlamaSwap(swap.Port).Single().Busy == 2, "llama-swap lost upstream activity on refresh.");
+                swap.AssertAsked("/running", "/running");
+                worker.AssertAsked("/props", "/metrics");
+            }
         }
 
         // The keys ComfyUI's server.py writes for GET /system_stats, with the values of an 8 GB card holding 5 GiB.

@@ -605,6 +605,7 @@ namespace AIMeter
                 top.Children.Add(r);
             }
             var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(1, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (!m.Busy.HasValue) dot.Visibility = Visibility.Hidden;
             dot.SetResourceReference(Border.BackgroundProperty, m.Busy > 0 ? "Success" : "Track");
             DockPanel.SetDock(dot, Dock.Left);
             top.Children.Add(dot);
@@ -641,7 +642,7 @@ namespace AIMeter
                 block.Children.Add(bar);
             }
             block.ToolTip = m.Name + "\n" + string.Join(" · ", LocalFacts(m)) + string.Concat(LocalPlacement(m).Concat(SegmentLines(m)).Select(line => "\n" + line))
-                + (m.Slots > 0 ? "\n" + L.F("Requests in progress: {0} of {1}", m.Busy, m.Slots) : "");
+                + (m.Slots > 0 && m.Busy.HasValue ? "\n" + L.F("Requests in progress: {0} of {1}", m.Busy.Value, m.Slots) : "");
             foreach (var s in m.Sessions.Take(4))
             {
                 var sr = SessionRow(s, "Info");

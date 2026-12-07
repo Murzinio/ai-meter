@@ -13,8 +13,8 @@ namespace AIMeter
 {
     /// <summary>
     /// Local AI models: finds the servers listening on this PC (Windows, and WSL when already running), recognises them by
-    /// their APIs and reads the models loaded in memory, with video memory, context and requests in progress. Only
-    /// 127.0.0.1 is contacted, and only with read requests that never load a model.
+    /// their APIs and reads the models loaded in memory, with video memory, context and requests in progress.
+    /// Only read requests to 127.0.0.1 are made. Requests to individual router models disable automatic loading.
     /// </summary>
     internal sealed class LocalProvider : Provider
     {
@@ -38,7 +38,6 @@ namespace AIMeter
         private long physicalMemory;   // This PC's memory, read once: the bound of what a process can share with the card.
         private readonly Dictionary<int, NInferEngine.Sample> engineSamples = new Dictionary<int, NInferEngine.Sample>();                    // Port to its engine's last reading.
         private readonly Dictionary<int, Dictionary<string, string>> engineOptions = new Dictionary<int, Dictionary<string, string>>();   // Port to its engine's options.
-        private readonly HashSet<int> withoutMetrics = new HashSet<int>();   // Ports of llama-server instances started without --metrics.
         private readonly Dictionary<string, GgufHeader> headers = new Dictionary<string, GgufHeader>();   // Model file to its header (null when it has none), while its model is loaded.
 
         /// <summary>Programs that host a model server, and the default ports of the most common servers.</summary>
@@ -337,7 +336,7 @@ namespace AIMeter
                 case "comfyui": return ComfyUi(s.Port);
                 case "openai": return OpenAiCompatible(s.Port);
                 default:
-                    var m = LlamaCpp(s.Port, "/props", "/slots");
+                    var m = LlamaCpp(s.Port);
                     return m == null ? null : new List<LocalModel> { m };
             }
         }
@@ -365,7 +364,7 @@ namespace AIMeter
         }
 
         /// <summary>
-        /// Ollama does not say whether a model is working: its llama-server child does (/slots). With a single model
+        /// Ollama does not say whether a model is working: its llama-server child may report it in /metrics. With a single model
         /// loaded the match is certain; with several models they are matched by configured context.
         /// </summary>
         private void OllamaActivity(Probe p, List<LocalModel> models)
@@ -378,9 +377,9 @@ namespace AIMeter
                 string parentName;
                 if (!p.Procs.TryGetValue(kv.Value, out name) || name != "llama-server.exe") continue;
                 if (!parents.TryGetValue(kv.Value, out parent) || !p.Procs.TryGetValue(parent, out parentName) || parentName != "ollama.exe") continue;
-                var child = LlamaCpp(kv.Key, "/props", "/slots");
+                var child = LlamaCpp(kv.Key);
                 if (child == null) continue;
-                var m = models.Count == 1 ? models[0] : models.FirstOrDefault(x => x.Busy == 0 && x.Context > 0 && child.Slots > 0 && x.Context == child.Context * child.Slots);
+                var m = models.Count == 1 ? models[0] : models.FirstOrDefault(x => !(x.Busy > 0) && x.Context > 0 && child.Slots > 0 && x.Context == child.Context * child.Slots);
                 if (m == null) continue;
                 m.Busy = child.Busy;
                 m.Slots = child.Slots;
@@ -423,47 +422,87 @@ namespace AIMeter
         }
 
         /// <summary>
-        /// llama-server: /props per model, context per slot and number of slots; /slots (normally enabled) for the requests
-        /// in progress and the tokens occupying the fullest slot.
+        /// llama-server: /props for model state, context and slot capacity; passive /metrics for aggregate activity.
+        /// /slots can wake the model and resets its idle timer, even when it only reports idle slots. Servers older than
+        /// idle sleep have no such timer, and in Slots mode their /slots is read as the activity source.
         /// </summary>
-        private static LocalModel LlamaCpp(int port, string propsPath, string slotsPath)
+        internal LocalModel LlamaCpp(int port, string query = "")
         {
-            var props = Get(port, propsPath) as Dictionary<string, object>;
+            var props = Get(port, "/props" + query) as Dictionary<string, object>;
             if (props == null) return null;
             string path = JPath.Str(JPath.Get(props, "model_alias")) ?? JPath.Str(JPath.Get(props, "model_path")) ?? "model";
+            object sleepState = JPath.Get(props, "is_sleeping");
+            bool sleeping = JPath.Truthy(sleepState);
             var m = new LocalModel
             {
                 Name = Path.GetFileNameWithoutExtension(path.Replace('/', '\\')),
-                Detail = JPath.Truthy(JPath.Get(props, "is_sleeping")) ? L.T("sleeping") : JPath.Str(JPath.Get(props, "model_ftype")),
+                Detail = sleeping ? L.T("sleeping") : JPath.Str(JPath.Get(props, "model_ftype")),
                 Context = (int)(JPath.Num(JPath.Get(props, "default_generation_settings.n_ctx")) ?? 0),
                 Slots = (int)(JPath.Num(JPath.Get(props, "total_slots")) ?? 0),
                 Port = port,
                 File = JPath.Str(JPath.Get(props, "model_path")),
-                // A sleeping model is left alone: only /props and /slots are known not to wake it.
-                Build = JPath.Truthy(JPath.Get(props, "is_sleeping")) ? null : JPath.Str(JPath.Get(props, "build_info")),
+                Build = sleeping ? null : JPath.Str(JPath.Get(props, "build_info")),
             };
-            if (JPath.Get(props, "endpoint_slots") is bool && !(bool)JPath.Get(props, "endpoint_slots")) return m;
-            var slots = Get(port, slotsPath) as IList;
-            if (slots == null) return m;
-            m.Slots = slots.Count;
-            foreach (var sl in slots)
+            // is_sleeping arrived with idle sleep (b7492): a server without it has no idle timer for /slots to reset.
+            bool canSleep = sleepState != null;
+            if (Equals(JPath.Get(props, "endpoint_metrics"), true) && PassiveLlamaMetrics(m.Build, canSleep))
             {
-                if (!JPath.Truthy(JPath.Get(sl, "is_processing"))) continue;
-                m.Busy++;
-                // n_prompt_tokens is the slot cache and already includes the generated tokens (verified with llama-server b10787);
-                // older versions had n_past, without the tokens being generated.
-                double? cached = JPath.Num(JPath.Get(sl, "n_prompt_tokens"));
-                int used = cached != null ? (int)cached.Value
-                         : (int)(JPath.Num(JPath.Get(sl, "n_past")) ?? 0) + (int)(JPath.Num(JPath.Get(sl, "next_token[0].n_decoded")) ?? JPath.Num(JPath.Get(sl, "next_token.n_decoded")) ?? 0);
-                int nctx = (int)(JPath.Num(JPath.Get(sl, "n_ctx")) ?? 0);
-                if (nctx > 0) { m.Context = nctx; used = Math.Min(used, nctx); }
-                m.ContextUsed = Math.Max(m.ContextUsed, used);
+                string metrics = GetText(port, "/metrics" + query);
+                m.Busy = LlamaRequests(metrics);
+                double? speed = Metric(metrics, "llamacpp:predicted_tokens_seconds");
+                if (speed > 0) m.Segments = new ModelSegments { TokensPerSecond = speed.Value };
             }
+            if (S.LocalPassiveMonitoring) return m;
+            object slotsEndpoint = JPath.Get(props, "endpoint_slots");
+            // A server that can sleep is asked only after confirmed activity. Generation can end between the two requests.
+            if (canSleep ? m.Busy > 0 && Equals(slotsEndpoint, true) : m.Busy != 0 && !Equals(slotsEndpoint, false))
+                ReadSlots(m, query);
             return m;
         }
 
+        /// <summary>Context of the fullest active slot, and the active count when metrics did not give it.</summary>
+        private static void ReadSlots(LocalModel model, string query)
+        {
+            var slots = Get(model.Port, "/slots" + query) as IList;
+            if (slots == null) return;
+            bool count = !model.Busy.HasValue;
+            if (count) model.Busy = 0;
+            if (model.Slots == 0) model.Slots = slots.Count;
+            foreach (var slot in slots)
+            {
+                if (!JPath.Truthy(JPath.Get(slot, "is_processing"))) continue;
+                if (count) model.Busy++;
+                // The prompt cache includes generated tokens. Older builds report those separately.
+                double? cached = JPath.Num(JPath.Get(slot, "n_prompt_tokens"));
+                int used = cached.HasValue ? (int)cached.Value
+                    : (int)(JPath.Num(JPath.Get(slot, "n_past")) ?? 0)
+                    + (int)(JPath.Num(JPath.Get(slot, "next_token[0].n_decoded")) ?? JPath.Num(JPath.Get(slot, "next_token.n_decoded")) ?? 0);
+                int context = (int)(JPath.Num(JPath.Get(slot, "n_ctx")) ?? 0);
+                if (context > 0) used = Math.Min(used, context);
+                if (used <= model.ContextUsed) continue;
+                model.ContextUsed = used;
+                if (context > 0) model.Context = context;
+            }
+        }
+
+        private static bool PassiveLlamaMetrics(string build, bool reportsSleep)
+        {
+            if (build == null) return false;
+            var match = Regex.Match(build, @"\Ab([1-9][0-9]*)(?:-[0-9a-f]+)?\z", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            int number;
+            if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out number)) return false;
+            // Idle sleep arrived in b7492 (#18228); b10519 (#27376) made metrics sleep-safe again.
+            return number >= 10519 || (number < 7492 && !reportsSleep);
+        }
+
+        private static int? LlamaRequests(string metrics)
+        {
+            double? busy = Metric(metrics, "llamacpp:requests_processing");
+            return busy >= 0 && busy <= int.MaxValue && busy.Value == Math.Truncate(busy.Value) ? (int?)busy.Value : null;
+        }
+
         /// <summary>llama-server in router mode (several models): always with autoload=false, so that none is loaded.</summary>
-        private static List<LocalModel> LlamaRouter(int port)
+        internal List<LocalModel> LlamaRouter(int port)
         {
             var list = JPath.Get(Get(port, "/models"), "data") as IList;
             if (list == null) return null;
@@ -474,7 +513,7 @@ namespace AIMeter
                 if (state != "loaded" && state != "loading" && state != "sleeping") continue;
                 string id = JPath.Str(JPath.Get(x, "id"));
                 string q = "?model=" + Uri.EscapeDataString(id ?? "") + "&autoload=false";
-                var m = state == "loaded" ? LlamaCpp(port, "/props" + q, "/slots" + q) : null;
+                var m = state == "loaded" ? LlamaCpp(port, q) : null;
                 if (m == null) m = new LocalModel { Detail = L.T(state == "loading" ? "loading" : "sleeping") };
                 m.Name = id;
                 result.Add(m);
@@ -486,7 +525,7 @@ namespace AIMeter
         /// llama-swap: /running lists the started models; for ready ones their own llama-server is queried directly
         /// ("proxy" address), because going through /upstream would load the model.
         /// </summary>
-        private List<LocalModel> LlamaSwap(int port)
+        internal List<LocalModel> LlamaSwap(int port)
         {
             var list = JPath.Get(Get(port, "/running"), "running") as IList;
             if (list == null) return null;
@@ -522,7 +561,7 @@ namespace AIMeter
         {
             string kind;
             if (!swapKinds.TryGetValue(port, out kind)) swapKinds[port] = kind = Identify(port);
-            if (kind == "llamacpp") return LlamaCpp(port, "/props", "/slots");
+            if (kind == "llamacpp") return LlamaCpp(port);
             var one = kind == "comfyui" ? ComfyUi(port) : kind == "openai" ? OpenAiCompatible(port) : null;
             if (one == null || one.Count != 1) return null;
             // Under the name llama-swap gives it, a server with a name of its own keeps that as its engine.
@@ -634,27 +673,16 @@ namespace AIMeter
         }
 
         /// <summary>
-        /// What the engine says of each model's inside: NInfer's own figures, and for any llama-server interface the
-        /// generation speed of /metrics. Only for a model alone on its port, whose server's figures are its own.
+        /// NInfer's own engine figures, for a model alone on its port, whose server's figures are its own.
         /// </summary>
         private void AttachSegments(List<LocalModel> models)
         {
-            var alone = AloneOnPort(models).Where(m => m.Build != null).ToList();
+            var alone = AloneOnPort(models).Where(m => NInferEngine.Is(m.Build)).ToList();
             var ports = new HashSet<int>(alone.Select(m => m.Port));
             foreach (var port in engineSamples.Keys.Where(k => !ports.Contains(k)).ToList()) engineSamples.Remove(port);
             foreach (var port in engineOptions.Keys.Where(k => !ports.Contains(k)).ToList()) engineOptions.Remove(port);
-            withoutMetrics.RemoveWhere(port => !ports.Contains(port));
             foreach (var m in alone)
-            {
-                if (NInferEngine.Is(m.Build)) m.Segments = NInferSegments(m.Port);
-                else if (!withoutMetrics.Contains(m.Port))
-                {
-                    // llama-server answers /metrics only when started with --metrics: one without is asked once.
-                    double? speed = Metric(GetText(m.Port, "/metrics"), "llamacpp:predicted_tokens_seconds");
-                    if (speed == null) withoutMetrics.Add(m.Port);
-                    else if (speed > 0) m.Segments = new ModelSegments { TokensPerSecond = speed.Value };
-                }
-            }
+                m.Segments = NInferSegments(m);
         }
 
         /// <summary>
@@ -695,8 +723,9 @@ namespace AIMeter
             if (s.KvCapacity == 0 && cache > 0 && tokens <= int.MaxValue) s.KvCapacity = (int)tokens;
         }
 
-        private ModelSegments NInferSegments(int port)
+        private ModelSegments NInferSegments(LocalModel model)
         {
+            int port = model.Port;
             NInferEngine.Sample previous, sample;
             engineSamples.TryGetValue(port, out previous);
             var stats = Get(port, "/stats");
@@ -705,7 +734,9 @@ namespace AIMeter
             // The options belong to one run of the server: they are read again when it has restarted.
             if (!engineOptions.TryGetValue(port, out options) || previous == null || uptime < previous.Uptime)
                 engineOptions[port] = options = NInferEngine.Options(Get(port, "/v1/models"));
-            var segments = NInferEngine.Read(stats, options, GetText(port, "/metrics"), previous, DateTime.Now, out sample);
+            string metrics = GetText(port, "/metrics");
+            model.Busy = LlamaRequests(metrics) ?? model.Busy;
+            var segments = NInferEngine.Read(stats, options, metrics, previous, DateTime.Now, out sample);
             if (sample == null) engineSamples.Remove(port);
             else engineSamples[port] = sample;
             return segments;
