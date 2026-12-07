@@ -18,6 +18,7 @@ namespace AIMeter
             test("Qwen coding-plan maps used/total to percentages and carries the plan type", CodingPlanFull);
             test("Qwen coding-plan ratio percentages below one are scaled to percent", CodingPlanRatio);
             test("Qwen coding-plan computed used/total below 1% is not double-scaled", CodingPlanComputedSmall);
+            test("Qwen coding-plan zero percentage with usedQuota is a zero window", CodingPlanZeroPercent);
             test("Qwen live monthly-only ratio payload resolves to monthly window", TokenPlanLiveMonthlyOnly);
             test("Qwen hasQuotaData false suppresses windows even with per* keys", HasQuotaDataFalse);
             test("Qwen NaN/Infinity and invalid reset times never throw", InvalidNumbers);
@@ -104,6 +105,15 @@ namespace AIMeter
             // totalQuota 0 must not divide by zero
             string jsonZeroTotal = "{\"per5Hour\":{\"usedQuota\":10,\"totalQuota\":0}}";
             Assert(QwenProvider.Parse(jsonZeroTotal) == null, "totalQuota 0 should give no windows, not throw or fabricate.");
+        }
+
+        private static void CodingPlanZeroPercent()
+        {
+            // An explicit percentage of 0 is a valid zero window, not a missing one.
+            string json = "{\"per5Hour\":{\"usedQuota\":0,\"totalQuota\":10000,\"percentage\":0}}";
+            var u = QwenProvider.Parse(json);
+            Assert(u != null && u.Windows.Count == 1, "Zero percentage gave wrong count");
+            Assert(Math.Abs(u.Windows[0].Used) < 1e-9, "Zero percentage should be 0, got " + u.Windows[0].Used);
         }
 
         private static void TokenPlanLiveMonthlyOnly()

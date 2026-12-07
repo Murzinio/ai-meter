@@ -17,7 +17,8 @@ namespace AIMeter
     /// </summary>
     internal sealed class QwenProvider : Provider
     {
-        private static readonly Regex TokenPlanPattern = new Regex(@"^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$");
+        private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
+        private static readonly Regex TokenPlanPattern = new Regex(@"^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$", RegexOptions.None, RegexTimeout);
 
         private Usage live;
         private bool cliMissing;
@@ -38,6 +39,12 @@ namespace AIMeter
         private static string OnAnyPath(string exe)
         {
             return ServiceDefinition.OnPath(exe) ?? ServiceDefinition.OnPath(exe, EnvironmentVariableTarget.Machine);
+        }
+
+        private static Match MatchTokenPlan(string input)
+        {
+            try { return TokenPlanPattern.Match(input); }
+            catch (RegexMatchTimeoutException) { return null; } // A TimeoutException, not an ArgumentException.
         }
 
         public static bool Detected()
@@ -148,8 +155,8 @@ namespace AIMeter
             var map = new Dictionary<string, Dictionary<string, double?>>();
             foreach (var kv in doc)
             {
-                var m = TokenPlanPattern.Match(kv.Key);
-                if (!m.Success) continue;
+                var m = MatchTokenPlan(kv.Key);
+                if (m == null || !m.Success) continue;
                 string count = m.Groups[1].Value;
                 string unit = m.Groups[2].Value;
                 string kind = m.Groups[3].Value;
@@ -212,7 +219,6 @@ namespace AIMeter
                     double f = pctField.Value;
                     if (double.IsNaN(f) || double.IsInfinity(f)) continue;
                     if (f > 1.0) pctValue = f;
-                    else if (f == 0 && wDoc.ContainsKey("usedQuota")) pctValue = 0;
                     else pctValue = f * 100.0;
                     hasPct = true;
                 }
@@ -293,8 +299,8 @@ namespace AIMeter
             if (key == "per1Day") return 24;
             if (key == "per1Week") return 7 * 24;
             if (key == "per1Month") return 30 * 24;
-            var m = TokenPlanPattern.Match(key + "Percentage");
-            if (m.Success)
+            var m = MatchTokenPlan(key + "Percentage");
+            if (m != null && m.Success)
             {
                 int count;
                 if (int.TryParse(m.Groups[1].Value, out count))
@@ -322,8 +328,8 @@ namespace AIMeter
             else
             {
                 label = key + " quota";
-                var m = TokenPlanPattern.Match(key + "Percentage");
-                if (m.Success)
+                var m = MatchTokenPlan(key + "Percentage");
+                if (m != null && m.Success)
                 {
                     string unit = m.Groups[2].Value;
                     if (unit == "Week") shortCode = UsageWindow.ShortWeek;
@@ -345,9 +351,9 @@ namespace AIMeter
             {
                 if (key == "per1Month" || key.EndsWith("Month"))
                 {
-                    var mm = TokenPlanPattern.Match(key + "Percentage");
+                    var mm = MatchTokenPlan(key + "Percentage");
                     int cnt = 1;
-                    if (mm.Success) int.TryParse(mm.Groups[1].Value, out cnt);
+                    if (mm != null && mm.Success) int.TryParse(mm.Groups[1].Value, out cnt);
                     w.StartedAt = w.ResetsAt.Value.AddMonths(-cnt);
                 }
                 else w.StartedAt = w.ResetsAt.Value.AddHours(-hours);
