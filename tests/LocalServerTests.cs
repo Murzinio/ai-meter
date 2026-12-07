@@ -120,6 +120,11 @@ namespace AIMeter
                 Assert(provider.LlamaCpp(server.Port).Busy == null, "Unavailable metrics should leave the count unknown.");
                 server.AssertAsked("/props", "/metrics");
             }
+            using (var server = new Routes(new Dictionary<string, string> { { "/props", LlamaProps }, { "/metrics", "llamacpp:requests_processing 1.5\n" } }))
+            {
+                Assert(provider.LlamaCpp(server.Port).Busy == null, "A fractional reading should leave the request count unknown.");
+                server.AssertAsked("/props", "/metrics");
+            }
             using (var server = new Routes(new Dictionary<string, string>
             {
                 { "/props", LlamaProps.Replace("\"endpoint_slots\":true", "\"endpoint_slots\":false") }, { "/metrics", LlamaMetrics },

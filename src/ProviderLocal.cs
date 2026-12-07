@@ -498,7 +498,8 @@ namespace AIMeter
         private static int? LlamaRequests(string metrics)
         {
             double? busy = Metric(metrics, "llamacpp:requests_processing");
-            return busy >= 0 && busy <= int.MaxValue && busy.Value == Math.Truncate(busy.Value) ? (int?)busy.Value : null;
+            if (!(busy >= 0 && busy <= int.MaxValue) || busy.Value % 1 > 0) return null;
+            return (int)busy.Value;
         }
 
         /// <summary>llama-server in router mode (several models): always with autoload=false, so that none is loaded.</summary>
