@@ -132,10 +132,10 @@ namespace AIMeter
             if (hasBrand) b.SetResourceReference(Border.BackgroundProperty, BrandBrush(id));
             else b.Background = Brushes.SlateGray;
             // Modal's dark-theme brand green (#7FEE9F) is light enough that white letters would wash out.
-            Brush fg = id == "modal" && dark ? new SolidColorBrush(Color.FromRgb(0x08, 0x3D, 0x22)) : Brushes.White;
+            Brush fg = (id == "modal" || id == "aws-bedrock") && dark ? new SolidColorBrush(Color.FromRgb(0x08, 0x3D, 0x22)) : Brushes.White;
             b.Child = new TextBlock
             {
-                Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 1 ? 0.44 : 0.58),
+                Text = text, Foreground = fg, FontWeight = FontWeights.Bold, FontSize = size * (text.Length > 2 ? 0.32 : text.Length > 1 ? 0.44 : 0.58),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
             return b;

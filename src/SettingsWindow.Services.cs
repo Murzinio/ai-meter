@@ -238,10 +238,10 @@ namespace AIMeter
                         L.T("The profile the AWS CLI signs with. Leave empty to use the AWS default credential chain (~/.aws, SSO, environment). AI Meter never reads the credentials."),
                         TextOption(S.AwsBedrockProfile, v => { S.AwsBedrockProfile = v; Changed(); C.RefreshNow(); })));
                     rows.Add(Row(null, L.T("AWS region"),
-                        L.T("The region whose Bedrock usage is read, for example us-east-1 or eu-north-1"),
+                        L.T("Regional request and token totals (UTC). CloudWatch API charges apply: six metrics per refresh, every 15 minutes."),
                         TextOption(S.AwsBedrockRegion, v => { S.AwsBedrockRegion = v; Changed(); C.RefreshNow(); })));
                     rows.Add(Row(null, L.T("Account-wide spend this month"),
-                        L.T("Cost Explorer's Bedrock cost of the whole account for the current month, from the us-east-1 endpoint. Each query costs $0.01 and lags at least a day; read at most once per 24 hours. Off by default."),
+                        L.T("Cost Explorer's Bedrock cost of the whole account for the current month, from the us-east-1 endpoint. Each query costs $0.01. Data can lag more than 24 hours; read at most once per 24 hours."),
                         Toggle(S.AwsBedrockSpendEnabled, v => { S.AwsBedrockSpendEnabled = v; Changed(); C.RefreshNow(); })));
                     break;
                 case "local":
@@ -327,7 +327,7 @@ namespace AIMeter
             frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
             box.GotKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
             box.LostKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
-            Action commit = () => { string v = box.Text.Trim(); if (v != (value ?? "")) save(v); };
+            Action commit = () => { string v = box.Text.Trim(); if (v != (value ?? "")) { value = v; save(v); } };
             box.LostFocus += (o, e) => commit();
             box.KeyDown += (o, e) => { if (e.Key == Key.Enter) commit(); };
             return frame;

@@ -158,7 +158,7 @@ namespace AIMeter
             // Limits.
             var limits = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             if (p.Usage != null && p.Usage.Windows.Count > 0)
-                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(6)) limits.Children.Add(UsageRow(w, p.Usage, brand));
+                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(p.Id == BedrockProvider.IdValue ? 7 : 6)) limits.Children.Add(UsageRow(w, p.Usage, brand));
             else if (!p.NeedsLogin && p.Catalogue == null)   // A service with only a model list has no limits to wait for.
                 limits.Children.Add(new TextBlock { Text = L.T("No limit data yet"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = Theme.B("Text3") });
             stack.Children.Add(limits);

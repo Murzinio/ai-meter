@@ -17,7 +17,7 @@ namespace AIMeter
     /// and the month-to-date total per kind. The two namespaces cover separate endpoint traffic (standard and
     /// Mantle), so their dimensionless account/region aggregates are summed, never dimension variants.
     /// Optionally (off by default), Cost Explorer's GetCostAndUsage reads the account-wide Bedrock spend of the
-    /// current UTC month through the us-east-1 endpoint; each paginated query costs $0.01 and lags at least a day,
+    /// current UTC month through the us-east-1 endpoint; each paginated query costs $0.01 and can lag more than 24 hours,
     /// so it is refreshed at most once per 24 hours and the attempt time is persisted under the app data folder,
     /// scoped to the selected profile. See docs/BEDROCK.md for the IAM permissions.
     /// </summary>
@@ -27,9 +27,12 @@ namespace AIMeter
         private const string CeRegion = "us-east-1";   // Cost Explorer's global endpoint, separate from the CloudWatch region.
 
         private Usage live;               // The six count windows of the last good read (no spend row).
-        private string liveKey;           // profile + "|" + region + "|" + UTC month the live reading belongs to.
+        private string liveKey;           // profile + "|" + region + "|" + UTC date the live reading belongs to.
         private SpendReading spend;       // The last valid Cost Explorer reading for this profile, region and month.
-        private bool cliMissing, failed, authError, permissionError, noMetrics, partial;
+        private bool cliMissing, failed, authError, permissionError, noMetrics, partial, invalidSettings;
+        private string spendNotice;
+        internal Func<string> LocateCli = CliPath;
+        internal Func<string, string, int, RunResult> Execute = RunAws;
         private DateTime fetchedAt = DateTime.MinValue;
 
         public override string Id { get { return IdValue; } }
@@ -39,7 +42,7 @@ namespace AIMeter
         /// <summary>The AWS CLI: on the PATH (process, user and machine, the latter read live from the registry), then the standard install folders.</summary>
         internal static string CliPath()
         {
-            string p = OnAnyPath("aws.cmd") ?? OnAnyPath("aws.exe") ?? OnAnyPath("aws");
+            string p = OnAnyPath("aws.exe") ?? OnAnyPath("aws");
             if (p != null) return p;
             foreach (var f in new[]
             {
@@ -67,10 +70,10 @@ namespace AIMeter
 
         public override void InvalidateNetwork() { fetchedAt = DateTime.MinValue; }
 
-        /// <summary>profile + "|" + region + "|" + UTC month: any change of these invalidates the cached reading at once.</summary>
+        /// <summary>profile + "|" + region + "|" + UTC date: any change of these invalidates the cached reading at once.</summary>
         internal static string KeyOf(Settings s)
         {
-            return (ProfileOf(s) ?? "") + "|" + (RegionOf(s) ?? "") + "|" + MonthOf(DateTime.UtcNow);
+            return (s.AwsBedrockProfile ?? "").Trim() + "|" + (s.AwsBedrockRegion ?? "").Trim() + "|" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
         internal static string MonthOf(DateTime utc) { return utc.ToString("yyyy-MM", CultureInfo.InvariantCulture); }
@@ -83,7 +86,7 @@ namespace AIMeter
             // CloudWatch calls may cost money too, so poll less often on battery.
             double interval = p.SavingPower ? 30 : 15;
             string key = KeyOf(p.S);
-            if (live != null && liveKey != key) { live = null; spend = null; fetchedAt = DateTime.MinValue; } // New profile, region or month: no old account data under it.
+            if (liveKey != key) { live = null; spend = null; fetchedAt = DateTime.MinValue; liveKey = key; cliMissing = failed = authError = permissionError = noMetrics = partial = invalidSettings = false; spendNotice = null; } // New profile, region or UTC day: no old account data under it.
             if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval)
             {
                 fetchedAt = DateTime.Now;
@@ -91,39 +94,45 @@ namespace AIMeter
             }
             if (live != null)
             {
-                bool stale = (DateTime.Now - live.At).TotalMinutes > interval + 2;
-                Usage shown = stale ? live.AsCache() : live;
-                if (p.S.AwsBedrockSpendEnabled && spend != null && MonthOf(spend.FetchedUtc) == MonthOf(DateTime.UtcNow) && key.StartsWith(spend.Profile + "|" + spend.Region + "|", StringComparison.Ordinal))
-                    shown = shown.With(new[] { SpendWindow(spend) });
-                st.Usage = shown;
+                bool stale = failed || authError || permissionError || partial || noMetrics || (DateTime.Now - live.At).TotalMinutes > interval + 2;
+                st.Usage = stale ? live.AsCache() : live;
             }
-            if (cliMissing) st.Notice = L.T("Install the AWS CLI to see your Amazon Bedrock usage");
+            if (p.S.AwsBedrockSpendEnabled && spend != null && spend.Month == MonthOf(DateTime.UtcNow) && spend.Profile == (ProfileOf(p.S) ?? ""))
+            {
+                if (st.Usage == null) st.Usage = new Usage { Source = "cache", At = spend.FetchedUtc.ToLocalTime(), Identity = key };
+                st.Usage = st.Usage.With(new[] { SpendWindow(spend) });
+            }
+            if (invalidSettings) st.Notice = L.T("Enter a valid AWS profile and region in Settings");
+            else if (cliMissing) st.Notice = L.T("Install the AWS CLI to see your Amazon Bedrock usage");
             else if (authError) st.Notice = L.T("The AWS CLI could not sign in: run 'aws sso login' or 'aws configure' and try again");
             else if (permissionError) st.Notice = L.T("The AWS identity is missing cloudwatch:GetMetricData (and ce:GetCostAndUsage for spend); see the service's notes in the project documentation");
             else if (noMetrics) st.Notice = L.T("No Bedrock usage metrics in this region for the current month yet");
             else if (failed) st.Notice = live != null
                 ? L.F("The AWS CLI did not answer; showing the reading from {0}", live.At.ToString("g", L.Culture))
                 : L.T("The AWS CLI could not read Bedrock usage: run 'aws cloudwatch get-metric-data' to see why");
-            else if (partial && live != null) st.Notice = L.T("The last reading was incomplete (pagination or partial series); totals may be low");
+            else if (partial) st.Notice = L.T("CloudWatch returned incomplete metrics; keeping the last complete reading");
+            if (p.S.AwsBedrockSpendEnabled && spendNotice != null) st.Notice = (st.Notice == null ? "" : st.Notice + " · ") + spendNotice;
             return st;
         }
 
         internal void Refresh(Settings s)
         {
-            string exe = CliPath();
+            string exe = LocateCli();
             cliMissing = exe == null;
-            failed = authError = permissionError = noMetrics = partial = false;
+            failed = authError = permissionError = noMetrics = partial = invalidSettings = false;
             if (cliMissing) return;
             string profile = ProfileOf(s);
             string region = RegionOf(s);
-            if (region == null) { failed = true; return; }   // An empty or invalid region: no call, no invented default.
+            if (region == null || (!string.IsNullOrWhiteSpace(s.AwsBedrockProfile) && profile == null)) { invalidSettings = true; return; }   // An empty or invalid region: no call, no invented default.
+            if (s.AwsBedrockSpendEnabled) RefreshSpend(s, exe);
+            else { spend = null; spendNotice = null; }
             var now = DateTime.UtcNow;
             var args = new StringBuilder("cloudwatch get-metric-data --region " + Quote(region));
             if (profile != null) args.Append(" --profile " + Quote(profile));
             args.Append(" --start-time " + Quote(MonthStartUtc(now).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
             args.Append(" --end-time " + Quote(now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
             args.Append(" --scan-by TimestampAscending --metric-data-queries " + Quote(MetricDataQueriesJson()));
-            var r = RunAws(exe, args.ToString(), 45000);
+            var r = Execute(exe, args.ToString() + CommonArgs, 45000);
             if (!r.Started || r.Exit != 0)
             {
                 failed = true;
@@ -144,11 +153,12 @@ namespace AIMeter
             }
             var totals = ParseMetricData(r.Out, now);
             if (totals == null) { failed = true; return; }
+            if (totals.Partial) { partial = true; return; }
             if (!totals.AnyReading) { noMetrics = true; return; }
             partial = totals.Partial;
             live = CountUsage(totals, now);
-            liveKey = (profile ?? "") + "|" + region + "|" + MonthOf(now);
-            if (s.AwsBedrockSpendEnabled) RefreshSpend(s, exe);
+            liveKey = KeyOf(s);
+            live.Identity = (profile ?? "") + "|" + region;
         }
 
         // ================================================================ CloudWatch query and answer
@@ -201,6 +211,8 @@ namespace AIMeter
             {
                 string id = Json.Str(r, "Id");
                 if (id == null) { t.Partial = true; continue; }
+                if (id != "q_invocations" && id != "q_input" && id != "q_output" && id != "q_inferences" && id != "q_mantle_input" && id != "q_mantle_output") continue;
+                if (byId.ContainsKey(id)) { t.Partial = true; continue; }
                 if (Json.Str(r, "StatusCode") != "Complete") t.Partial = true;
                 double[] sums;
                 if (!byId.TryGetValue(id, out sums)) byId[id] = sums = new[] { 0.0, 0.0 };
@@ -210,14 +222,15 @@ namespace AIMeter
                 if (values == null || stamps == null || values.Count != stamps.Count) { t.Partial = true; continue; }
                 for (int i = 0; i < values.Count; i++)
                 {
+                    if (values[i] == null || values[i] is bool) { t.Partial = true; continue; }
                     double v;
                     try { v = Convert.ToDouble(values[i], CultureInfo.InvariantCulture); }
                     catch (Exception) { t.Partial = true; continue; }
                     if (double.IsNaN(v) || double.IsInfinity(v) || v < 0) { t.Partial = true; continue; }
-                    DateTime ts = DateTime.MinValue;
-                    try { ts = Convert.ToDateTime(stamps[i], CultureInfo.InvariantCulture); }
-                    catch (Exception) { t.Partial = true; continue; }
-                    ts = DateTime.SpecifyKind(ts, DateTimeKind.Utc);
+                    DateTime ts;
+                    if (!(stamps[i] is string) || !DateTime.TryParse((string)stamps[i], CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out ts)) { t.Partial = true; continue; }
+                    if (ts < MonthStartUtc(nowUtc) || ts > nowUtc) continue;
                     sums[1] += v;
                     if (ts >= today && ts < today.AddDays(1)) sums[0] += v;
                     t.AnyReading = true;
@@ -255,14 +268,14 @@ namespace AIMeter
                 });
                 u.Windows.Add(new UsageWindow
                 {
-                    Label = label + " this month", AmountUnit = unit, Short = UsageWindow.ShortMonth, NoBar = true,
+                    Label = label.Replace(" today (UTC)", " this month (UTC)"), AmountUnit = unit, Short = UsageWindow.ShortMonth, NoBar = true,
                     Amount = monthV, RightText = CountText(monthV),
                     StartedAt = start.ToLocalTime(), ResetsAt = start.AddMonths(1).ToLocalTime(),
                 });
             };
-            row("Requests today", "count:requests", UsageWindow.ShortDay, t.RequestsToday, t.RequestsMonth, today, today.AddDays(1));
-            row("Input tokens today", "count:tokens", UsageWindow.ShortDay, t.InputToday, t.InputMonth, today, today.AddDays(1));
-            row("Output tokens today", "count:tokens", UsageWindow.ShortDay, t.OutputToday, t.OutputMonth, today, today.AddDays(1));
+            row("Requests today (UTC)", "count:requests", UsageWindow.ShortDay, t.RequestsToday, t.RequestsMonth, today, today.AddDays(1));
+            row("Input tokens today (UTC)", "count:tokens", UsageWindow.ShortDay, t.InputToday, t.InputMonth, today, today.AddDays(1));
+            row("Output tokens today (UTC)", "count:tokens", UsageWindow.ShortDay, t.OutputToday, t.OutputMonth, today, today.AddDays(1));
             return u;
         }
 
@@ -284,7 +297,7 @@ namespace AIMeter
             public DateTime FetchedUtc;
         }
 
-        /// <summary>The Cost Explorer filter: the SERVICE dimension 'Amazon Bedrock' (the console's service name; Marketplace Bedrock listings bill under it too).</summary>
+        /// <summary>The Cost Explorer filter: the SERVICE dimension 'Amazon Bedrock' (the service name returned by Cost Explorer; excludes separately billed Marketplace services).</summary>
         internal static string CostExplorerFilterJson()
         {
             return "{\"Dimensions\":{\"Key\":\"SERVICE\",\"Values\":[\"Amazon Bedrock\"]}}";
@@ -308,13 +321,15 @@ namespace AIMeter
                     || double.IsNaN(a) || double.IsInfinity(a) || a < 0) { s.Partial = true; continue; }
                 total += a;
                 any = true;
-                if (cost.TryGetValue("Unit", out unit) && unit is string && !string.IsNullOrEmpty((string)unit)) s.Currency = (string)unit;
+                if (!cost.TryGetValue("Unit", out unit) || !(unit is string) || string.IsNullOrEmpty((string)unit)) return null;
+                if (s.Currency != null && s.Currency != (string)unit) return null;
+                s.Currency = (string)unit;
                 if (Json.Bool(r, "Estimated")) s.Estimated = true;
             }
             if (!any) return null;   // No results at all is no answer, not a fabricated zero.
-            if (doc.ContainsKey("NextToken")) s.Partial = true;
+            if (doc.ContainsKey("NextToken") || doc.ContainsKey("NextPageToken")) s.Partial = true;
             s.Amount = total;
-            if (string.IsNullOrEmpty(s.Currency)) s.Currency = "USD";
+            if (string.IsNullOrEmpty(s.Currency)) return null;
             return s;
         }
 
@@ -324,16 +339,17 @@ namespace AIMeter
             var money = new Money { Currency = s.Currency };
             return new UsageWindow
             {
-                Label = "Bedrock spend this month (account-wide)", Short = "$", NoBar = true,
+                Label = "Spend this month (all regions)", Short = "$", NoBar = true,
                 Amount = s.Amount, AmountUnit = s.Currency, IsEstimated = s.Estimated,
-                RightText = money.Format(s.Amount) + (s.Estimated ? " · " + L.T("estimated") : ""),
+                RightText = (s.Estimated ? "~" : "") + money.Format(s.Amount),
+                Detail = () => L.F("Account-wide Bedrock cost, updated {0}. Cost Explorer data can lag more than 24 hours.", s.FetchedUtc.ToLocalTime().ToString("g", L.Culture)),
                 StartedAt = MonthStartUtc(s.FetchedUtc).ToLocalTime(), ResetsAt = MonthStartUtc(s.FetchedUtc).AddMonths(1).ToLocalTime(),
             };
         }
 
         private static string SpendCachePath(string profile)
         {
-            return Path.Combine(Settings.Folder, "aws-bedrock-spend-" + (string.IsNullOrEmpty(profile) ? "default" : profile) + ".json");
+            return Path.Combine(Settings.Folder, "aws-bedrock-spend-" + (string.IsNullOrEmpty(profile) ? "chain" : "profile-" + profile) + ".json");
         }
 
         /// <summary>
@@ -347,27 +363,34 @@ namespace AIMeter
             var now = DateTime.UtcNow;
             string month = MonthOf(now);
             var cache = ReadSpendCache(profile);
-            if (cache != null && cache.Reading != null && cache.Reading.Region == region && cache.Reading.Month == month && cache.Reading.FetchedUtc != DateTime.MinValue)
+            if (cache != null && cache.Reading != null && cache.Reading.Profile == (profile ?? "") && cache.Reading.Month == month && cache.Reading.FetchedUtc != DateTime.MinValue)
                 spend = cache.Reading;   // A reading of this profile, region and month already: no new charged call.
-            else if (cache == null || cache.AttemptedUtc == DateTime.MinValue || (now - cache.AttemptedUtc).TotalHours >= 24)
+            if (cache == null || cache.AttemptedUtc == DateTime.MinValue || (now - cache.AttemptedUtc).TotalHours >= 24)
             {
-                WriteSpendAttempt(profile, region, month, now);
+                if (!WriteSpendAttempt(profile, now))
+                {
+                    spendNotice = L.T("Could not save the billing refresh time; no charged request was made");
+                    return;
+                }
+                spendNotice = null;
                 var start = MonthStartUtc(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 var end = now.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);   // End is exclusive: through tomorrow.
                 var args = "ce get-cost-and-usage --region " + CeRegion
                     + (profile != null ? " --profile " + Quote(profile) : "")
-                    + " --granularity MONTHLY --metrics UnblendedCost --start " + start + " --end " + end
+                    + " --granularity MONTHLY --metrics UnblendedCost --time-period " + Quote("Start=" + start + ",End=" + end)
                     + " --filter " + Quote(CostExplorerFilterJson());
-                var r = RunAws(exe, args, 45000);
+                var r = Execute(exe, args + CommonArgs, 45000);
                 if (r.Started && r.Exit == 0)
                 {
                     var reading = ParseCostExplorer(r.Out, now, profile, region);
-                    if (reading != null) { spend = reading; WriteSpendCache(reading, now); }
+                    if (reading != null && !reading.Partial) { spend = reading; WriteSpendCache(reading, now); }
+                    else spendNotice = L.T("Cost Explorer returned incomplete billing data; keeping the last reading");
                 }
+                else spendNotice = L.T("Cost Explorer could not read spend; check AWS billing access (ce:GetCostAndUsage)");
                 // A failure keeps the previous reading when it is still this profile, region and month; otherwise none.
-                if (spend != null && (spend.Region != region || spend.Month != month)) spend = null;
+                if (spend != null && (spend.Profile != (profile ?? "") || spend.Month != month)) spend = null;
             }
-            else if (spend != null && (spend.Region != region || spend.Month != month)) spend = null;
+            else if (spend != null && (spend.Profile != (profile ?? "") || spend.Month != month)) spend = null;
         }
 
         internal sealed class SpendCache { public SpendReading Reading; public DateTime AttemptedUtc; }
@@ -415,11 +438,11 @@ namespace AIMeter
                 Directory.CreateDirectory(Settings.Folder);
                 File.WriteAllText(SpendCachePath(r.Profile), Json.Serialize(doc), new UTF8Encoding(false));
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException) { /* The persisted attempt still prevents a charged retry. */ }
+            catch (UnauthorizedAccessException) { /* The persisted attempt still prevents a charged retry. */ }
         }
 
-        private static void WriteSpendAttempt(string profile, string region, string month, DateTime attemptedUtc)
+        private static bool WriteSpendAttempt(string profile, DateTime attemptedUtc)
         {
             var prev = ReadSpendCache(profile);
             var doc = new Dictionary<string, object> { { "AttemptedUtc", attemptedUtc.ToString("o", CultureInfo.InvariantCulture) } };
@@ -435,14 +458,15 @@ namespace AIMeter
             {
                 Directory.CreateDirectory(Settings.Folder);
                 File.WriteAllText(SpendCachePath(profile), Json.Serialize(doc), new UTF8Encoding(false));
+                return true;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         // ================================================================ settings values and process
 
-        /// <summary>The configured profile, or null for the AWS default chain; an invalid value counts as none rather than a shell risk.</summary>
+        /// <summary>The configured profile, or null for the default chain or an invalid value; Refresh rejects an invalid nonempty profile.</summary>
         internal static string ProfileOf(Settings s)
         {
             string p = s.AwsBedrockProfile;
@@ -462,24 +486,35 @@ namespace AIMeter
 
         internal static bool ValidProfile(string p)
         {
-            return p != null && p.Length <= 64 && Regex.IsMatch(p, "^[A-Za-z0-9][A-Za-z0-9_.-]*$");
+            return p != null && p.Length <= 64 && Regex.IsMatch(p, "^[A-Za-z0-9][A-Za-z0-9_.-]*$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
         }
 
         internal static bool ValidRegion(string r)
         {
-            return r != null && r.Length <= 32 && Regex.IsMatch(r, "^[a-z]{2}(-gov)?-[a-z]+-[0-9]$");
+            return r != null && r.Length <= 32 && Regex.IsMatch(r, "^[a-z]{2}(-gov)?-[a-z]+-[0-9]$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
         }
 
-        /// <summary>One argument for the Windows command line: quoted, with inner quotes doubled; the process is started without a shell.</summary>
+        /// <summary>One argument for the Windows command line: quoted, with backslashes escaped for the Windows argument parser; the process is started without a shell.</summary>
         internal static string Quote(string arg)
         {
-            return "\"" + (arg ?? "").Replace("\"", "\"\"") + "\"";
+            var b = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (char c in arg ?? "")
+            {
+                if (c == '\\') { slashes++; continue; }
+                if (c == '"') b.Append('\\', slashes * 2 + 1).Append(c);
+                else b.Append('\\', slashes).Append(c);
+                slashes = 0;
+            }
+            return b.Append('\\', slashes * 2).Append('"').ToString();
         }
 
-        private sealed class RunResult { public bool Started; public int Exit; public string Out, Err; }
+        internal sealed class RunResult { public bool Started; public int Exit; public string Out, Err; }
 
         /// <summary>Runs the AWS CLI without a shell, bounded, keeping stdout, stderr and the exit code apart (Probe.Run cannot tell them).</summary>
-        private static RunResult RunAws(string exe, string args, int timeoutMs)
+        private const string CommonArgs = " --output json --no-cli-pager --no-paginate --cli-connect-timeout 5 --cli-read-timeout 20";
+
+        internal static RunResult RunAws(string exe, string args, int timeoutMs)
         {
             var r = new RunResult();
             try
@@ -489,19 +524,21 @@ namespace AIMeter
                     UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
                     RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
                 };
+                psi.EnvironmentVariables["AWS_MAX_ATTEMPTS"] = "1";
+                psi.EnvironmentVariables["AWS_CLI_AUTO_PROMPT"] = "off";
                 using (var p = Process.Start(psi))
                 {
                     var outTask = p.StandardOutput.ReadToEndAsync();
                     var errTask = p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { } return r; }
+                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { /* The process already exited. */ } return r; }
                     r.Started = true;
                     r.Exit = p.ExitCode;
                     r.Out = outTask.Result;
                     r.Err = errTask.Result;
                 }
             }
-            catch (System.ComponentModel.Win32Exception) { }
-            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { /* The caller receives a failed-start result. */ }
+            catch (InvalidOperationException) { /* The caller receives a failed-process result. */ }
             return r;
         }
     }
