@@ -68,6 +68,7 @@ namespace AIMeter
             // Light silver in dark mode so bars, working dots and pill rings stay visible against dark tracks and surfaces.
             Tuple.Create("grok", "Grok", 0xFFE5E5E5, 0xFF161616),
             Tuple.Create("modal", "Modal", 0xFF7FEE9F, 0xFF0F6C3F),
+            Tuple.Create("qwen", "Qwen", 0xFF9A85D8, 0xFF6E56CF),
         };
 
         /// <summary>Resource dictionary key for a service's brand brush.</summary>
