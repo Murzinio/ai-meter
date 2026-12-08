@@ -111,6 +111,7 @@ namespace AIMeter
             if (id == "antigravity") return "Antigravity";
             if (id == "grok") return "Grok";
             if (id == "modal") return "Modal";
+            if (id == BedrockProvider.IdValue) return "Amazon Bedrock";
             var definition = Definitions.Get(id);
             return definition == null ? id : definition.Name;
         }
