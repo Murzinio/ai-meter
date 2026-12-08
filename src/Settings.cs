@@ -31,6 +31,7 @@ namespace AIMeter
         public string AwsBedrockRegion { get; set; }
         /// <summary>Opt-in: also read the account-wide Bedrock spend of the month from Cost Explorer (each call costs $0.01, refreshed at most daily).</summary>
         public bool AwsBedrockSpendEnabled { get; set; }
+        public bool AwsBedrockEstimateFromOpenCode { get; set; } // False selects CloudTrail, which requires no local OpenCode history.
         /// <summary>Definition-based services: id to enabled; missing entries follow local detection.</summary>
         public System.Collections.Generic.Dictionary<string, bool> Services { get; set; }
         public bool FindKeys { get; set; }          // Discover existing API keys in local apps on Windows and WSL.

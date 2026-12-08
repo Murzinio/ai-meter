@@ -27,7 +27,7 @@ namespace AIMeter
         }
 
         /// <summary>Build a limit row with its label and reset, remaining value, and optional bar.</summary>
-        public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand)
+        public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand, bool showInlineReset = true)
         {
             var root = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
             var top = new DockPanel { LastChildFill = true };
@@ -48,7 +48,7 @@ namespace AIMeter
             lbl.SetResourceReference(TextElement_Foreground, "Text2");
             left.Inlines.Add(lbl);
             string reset = ResetText(w, u);
-            if (reset.Length > 0)
+            if (showInlineReset && reset.Length > 0)
             {
                 var r = new System.Windows.Documents.Run("  ·  " + reset);
                 r.SetResourceReference(TextElement_Foreground, "Text3");
@@ -59,7 +59,8 @@ namespace AIMeter
             root.Children.Add(top);
             if (w.NoBar || w.CachedAt.HasValue)
             {
-                root.ToolTip = LabelOf(w) + ": " + right + (w.Detail != null ? "\n" + w.Detail() : "")
+                root.ToolTip = LabelOf(w) + ": " + right + (!showInlineReset && reset.Length > 0 ? "\n" + reset : "")
+                    + (w.Detail != null ? "\n" + w.Detail() : "")
                     + (w.CachedAt.HasValue ? "\n" + L.F("Last updated {0}", w.CachedAt.Value.ToString("g", L.Culture)) : "");
                 return root;
             }
@@ -158,7 +159,11 @@ namespace AIMeter
             // Limits.
             var limits = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             if (p.Usage != null && p.Usage.Windows.Count > 0)
-                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(p.Id == BedrockProvider.IdValue ? 7 : 6)) limits.Children.Add(UsageRow(w, p.Usage, brand));
+            {
+                bool bedrock = p.Id == BedrockProvider.IdValue;
+                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(bedrock ? 7 : 6))
+                    limits.Children.Add(UsageRow(w, p.Usage, brand, showInlineReset: !bedrock));
+            }
             else if (!p.NeedsLogin && p.Catalogue == null)   // A service with only a model list has no limits to wait for.
                 limits.Children.Add(new TextBlock { Text = L.T("No limit data yet"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = Theme.B("Text3") });
             stack.Children.Add(limits);

@@ -2,7 +2,10 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace AIMeter
 {
@@ -28,12 +31,18 @@ namespace AIMeter
             test("Settings defaults: Bedrock and its spend are off, the region defaults to us-east-1", SettingsDefaults);
             test("Cost Explorer parses zero, non-zero, currency and the estimated flag, and rejects invalid answers", CostExplorerParse);
             test("Cost Explorer pagination is partial, and its filter is the SERVICE 'Amazon Bedrock'", CostExplorerFilter);
-            test("The spend cache round-trips per profile and its region/month scope is checked", SpendCache);
+            test("The spend cache persists UTC timestamps and isolates profiles", SpendCache);
             test("Refresh runs billing without metrics, uses CLI API options, spaces charged calls and renews after 24h", RefreshFlow);
             test("Failed/partial reads retain cached data and profile/region changes clear it", ScopeAndFailures);
+            test("CloudTrail fallback joins paged completions, counts unique successful calls, and labels missing tokens", CloudTrailFallback);
+            test("CloudTrail page failures do not replace the last reading and credential failures skip fallback", CloudTrailFailure);
+            test("OpenCode estimates use the UTC month and model-specific cache pricing", EstimatedSpend);
+            test("The default CloudTrail estimate prices Ergo without OpenCode and leaves CloudWatch usage intact", CloudTrailEstimate);
+            test("CloudWatch timeouts skip extra network work and retain the prior CloudTrail estimate as cached", CloudWatchTimeout);
             test("Failed billing attempts are spaced across restarts", BillingFailures);
             test("Bad settings never fall back to another AWS account", InvalidSettingsFlow);
             test("Count rows are six NoBar windows with count units and compact right text", CountRows);
+            test("Bedrock row labels and values fit the narrow panel with reset details in the tooltip", CompactRows);
         }
 
         private static void Assert(bool condition, string message)
@@ -42,6 +51,11 @@ namespace AIMeter
         }
 
         private static readonly DateTime Now = new DateTime(2026, 12, 7, 15, 30, 0, DateTimeKind.Utc);
+
+        private static BedrockProvider MockProvider()
+        {
+            return new BedrockProvider { LocateCli = () => "mock-aws.exe", OpenCodeUsagePath = Path.Combine(Settings.Folder, "missing-opencode.db") };
+        }
 
         private static string Result(string id, string status, string[] times, double[] values)
         {
@@ -188,7 +202,7 @@ namespace AIMeter
             var t = BedrockProvider.ParseMetricData(json, first);
             Assert(t.RequestsToday == 3 && t.RequestsMonth == 3, "Yesterday leaked into today at the month boundary: " + t.RequestsToday + "/" + t.RequestsMonth);
             var s = new Settings { AwsBedrockProfile = "a", AwsBedrockRegion = "us-east-1" };
-            Assert(BedrockProvider.KeyOf(s).EndsWith("|" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), StringComparison.Ordinal), "The cache key does not carry the UTC month.");
+            Assert(BedrockProvider.KeyOf(s, Now).EndsWith("|2026-12-07", StringComparison.Ordinal), "The cache key does not carry the UTC date.");
         }
 
         private static void Validation()
@@ -220,6 +234,8 @@ namespace AIMeter
                 + "{\"TimePeriod\":{\"Start\":\"2026-12-01\",\"End\":\"2026-12-02\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"1.25\",\"Unit\":\"USD\"}},\"Estimated\":false},"
                 + "{\"TimePeriod\":{\"Start\":\"2026-12-02\",\"End\":\"2026-12-03\"},\"Total\":{\"UnblendedCost\":{\"Amount\":\"0.75\",\"Unit\":\"USD\"}},\"Estimated\":false}]}", now, null, "us-east-1");
             Assert(multi != null && Math.Abs(multi.Amount - 2.0) < 1e-9 && !multi.Estimated && multi.Profile == "", "Multiple results did not sum to 2.00.");
+            var credit = BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"-3.50\",\"Unit\":\"USD\"}}}]}", now, null, "us-east-1");
+            Assert(credit != null && credit.Amount == -3.50, "A net billing credit was rejected.");
             Assert(BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":[]}", now, null, "us-east-1") == null, "No results must be no answer, not a fabricated zero.");
             Assert(BedrockProvider.ParseCostExplorer("not json", now, null, "us-east-1") == null, "Non-JSON gave an answer.");
             var bad = BedrockProvider.ParseCostExplorer("{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"lots\",\"Unit\":\"USD\"}},\"Estimated\":false}]}", now, null, "us-east-1");
@@ -249,16 +265,16 @@ namespace AIMeter
             Assert(cache != null && cache.Reading != null, "The spend cache did not round-trip.");
             Assert(cache.Reading.Amount == 0.42 && cache.Reading.Region == "eu-north-1" && cache.Reading.Month == "2026-12" && cache.Reading.Estimated,
                 "The cached reading lost fields.");
-            Assert(cache.AttemptedUtc.ToUniversalTime() == Now && cache.Reading.FetchedUtc.ToUniversalTime() == Now, "The attempt time was not persisted (the 24-hour spacing needs it).");
-            // A reading of another region or month must not be shown under the current one.
-            Assert(cache.Reading.Region != "us-east-1" || cache.Reading.Month != "2027-01", "Scope check is broken.");
+            Assert(cache.AttemptedUtc.Kind == DateTimeKind.Utc && cache.AttemptedUtc == Now
+                && cache.Reading.FetchedUtc.Kind == DateTimeKind.Utc && cache.Reading.FetchedUtc == Now,
+                "The attempt or reading time was not restored as UTC.");
             Assert(BedrockProvider.ReadSpendCache("other-profile") == null, "Another profile saw this profile's cache.");
         }
 
         private static void RefreshFlow()
         {
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "refresh-test", AwsBedrockRegion = "eu-north-1", AwsBedrockSpendEnabled = true };
-            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe" };
+            var provider = MockProvider();
             int billingCalls = 0, metricCalls = 0;
             provider.Execute = (exe, args, timeout) =>
             {
@@ -277,13 +293,23 @@ namespace AIMeter
             Assert(billingCalls == 1 && metricCalls == 1 && state.Usage != null && state.Usage.Windows.Count == 1 && state.Usage.Windows[0].Amount == 2.5, "Spend was hidden/skipped when CloudWatch had no datapoints.");
             provider.InvalidateNetwork(); provider.Collect(probe);
             Assert(billingCalls == 1, "Manual refresh made another charged call.");
-            var other = new BedrockProvider { LocateCli = provider.LocateCli, Execute = provider.Execute };
+            var other = MockProvider();
+            other.Execute = provider.Execute;
             other.Collect(probe);
             Assert(billingCalls == 1, "Restart ignored the billing cache.");
             var old = BedrockProvider.ReadSpendCache("refresh-test").Reading;
+            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-23));
+            other.InvalidateNetwork(); other.Collect(probe);
+            Assert(billingCalls == 1, "Billing refreshed before 24 hours had elapsed.");
             BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-25));
             other.InvalidateNetwork(); other.Collect(probe);
             Assert(billingCalls == 2, "A successful reading never refreshed after 24 hours.");
+            old.Month = BedrockProvider.MonthOf(DateTime.UtcNow.AddMonths(-1));
+            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow);
+            var nextMonth = MockProvider();
+            nextMonth.Execute = provider.Execute;
+            Assert(nextMonth.Collect(probe).Usage == null && billingCalls == 2,
+                "A prior-month amount appeared during the billing cooldown or bypassed it.");
             settings.AwsBedrockSpendEnabled = false;
             var off = other.Collect(new Probe(settings) { AllowNetwork = false });
             Assert(off.Usage == null || off.Usage.Windows.Count == 0, "Turning off spend left its row visible.");
@@ -293,7 +319,7 @@ namespace AIMeter
         private static void ScopeAndFailures()
         {
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "scope-test", AwsBedrockRegion = "us-east-1" };
-            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe" };
+            var provider = MockProvider();
             string now = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             string answer = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new[] { now }, new double[] { 10 })).ToArray());
             provider.Execute = (exe, args, timeout) => new BedrockProvider.RunResult { Started = true, Exit = 0, Out = answer };
@@ -328,13 +354,193 @@ namespace AIMeter
             Assert(billingCalls == 1, "Restart retried a charged failed billing request within 24h.");
         }
 
+        private static string TrailEvent(string method, string type, string fields)
+        {
+            string started = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            string body = "{\"eventSource\":\"bedrock.amazonaws.com\",\"eventName\":\"" + method
+                + "\",\"eventTime\":\"" + started + "\",\"eventType\":\"" + type + "\"," + fields + "}";
+            return "{\"CloudTrailEvent\":" + Json.Serialize(body) + "}";
+        }
+
+        private static void CloudTrailFallback()
+        {
+            string call = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"stream\",\"requestParameters\":{\"modelId\":\"global.amazon.ergo-1.0\"}");
+            string completion = TrailEvent("ConverseStream", "AwsServiceEvent", "\"serviceEventDetails\":{\"parentRequestId\":\"stream\","
+                + "\"AdditionalEventData\":{\"additionalEntries\":{\"inputTokens\":42,\"outputTokens\":18}}}");
+            string withoutTokens = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"unavailable\",\"responseElements\":null");
+            string rejected = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"failed\",\"errorCode\":\"ThrottlingException\"");
+            string unrelated = TrailEvent("ListFoundationModels", "AwsApiCall", "\"requestID\":\"list\"");
+            int calls = 0;
+            var provider = MockProvider();
+            provider.Execute = (exe, args, timeout) =>
+            {
+                calls++;
+                if (calls == 1) return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
+                Assert(args.StartsWith("cloudtrail lookup-events ") && args.Contains("--no-paginate")
+                    && args.Contains("--profile \"example\"") && args.Contains("--region \"us-west-2\""), "CloudTrail query lost its scope.");
+                if (calls == 2) return new BedrockProvider.RunResult { Started = true, Out =
+                    "{\"Events\":[" + completion + "," + call + "],\"NextToken\":\"second\"}" };
+                Assert(calls == 3 && args.Contains("--next-token=\"second\""), "CloudTrail did not advance to the next page.");
+                return new BedrockProvider.RunResult { Started = true, Out =
+                    "{\"Events\":[" + string.Join(",", call, completion, withoutTokens, rejected, unrelated) + "]}" };
+            };
+            var settings = new Settings { AwsBedrockProfile = "example", AwsBedrockRegion = "us-west-2" };
+            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            Assert(state.Notice.Contains("CloudTrail") && state.Usage.Source == "live", "Fallback usage or source missing.");
+            var windows = state.Usage.Windows;
+            Assert(windows[0].Amount == 2 && windows[1].Amount == 2, "CloudTrail duplicated calls or counted an unrelated or rejected request.");
+            Assert(windows[2].Amount == null && windows[2].RightText.Contains("42"), "Missing input tokens were presented as a complete sum.");
+            Assert(windows[5].Amount == null && windows[5].RightText.Contains("18"), "The matching completion's output was missing or doubled.");
+            Assert(windows[6].Amount.HasValue && Math.Abs(windows[6].Amount.Value - 0.000096) < 0.000000001,
+                "The estimate should reuse the joined, deduplicated CloudTrail events.");
+        }
+
+        private static void CloudTrailFailure()
+        {
+            var provider = MockProvider();
+            var probe = new Probe(new Settings { AwsBedrockRegion = "us-west-2" }) { AllowNetwork = true };
+            string call = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"stream\"");
+            bool failSecondPage = false;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                if (args.StartsWith("cloudwatch "))
+                    return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" };
+                if (args.Contains("--next-token")) return new BedrockProvider.RunResult { Started = true, Exit = 1 };
+                return new BedrockProvider.RunResult { Started = true, Out = "{\"Events\":[" + call + "]"
+                    + (failSecondPage ? ",\"NextToken\":\"second\"" : "") + "}" };
+            };
+            var good = provider.Collect(probe);
+            Assert(good.Usage.Windows[0].Amount == 1 && good.Usage.Windows[4].RightText == "Unavailable", "An absent completion was shown as zero tokens.");
+            failSecondPage = true;
+            provider.InvalidateNetwork();
+            var failure = provider.Collect(probe);
+            Assert(failure.Usage.Source == "cache" && failure.Notice.Contains("could not finish"), "Incomplete pagination returned live totals.");
+
+            foreach (string error in new[] { "Unable to locate credentials", "Token has expired and refresh failed",
+                "The SSO session associated with this profile has expired", "InvalidClientTokenId" })
+            {
+                provider.Execute = (exe, args, timeout) =>
+                {
+                    Assert(args.StartsWith("cloudwatch "), "Missing credentials tried CloudTrail.");
+                    return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = error };
+                };
+                provider.InvalidateNetwork();
+                Assert(provider.Collect(probe).Notice.Contains("could not sign in"), "Missing credentials did not show a sign-in notice.");
+            }
+        }
+
         private static void InvalidSettingsFlow()
         {
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "invalid profile", AwsBedrockRegion = "us-east-1" };
             int calls = 0;
-            var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe", Execute = (exe, args, timeout) => { calls++; return new BedrockProvider.RunResult(); } };
+            var provider = MockProvider();
+            provider.Execute = (exe, args, timeout) => { calls++; return new BedrockProvider.RunResult(); };
             var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
             Assert(calls == 0 && state.Notice != null && state.Usage == null, "Invalid profile silently selected the default account.");
+        }
+
+        private static void EstimatedSpend()
+        {
+            var settings = new Settings { AwsBedrockEstimateFromOpenCode = true };
+            var provider = MockProvider();
+            provider.OpenCodeUsagePath = Path.Combine(Settings.Folder, "bedrock-opencode.db");
+            provider.LocateCli = () => null;
+            var month = new DateTimeOffset(BedrockProvider.MonthStartUtc(DateTime.UtcNow));
+            const string tokenData = "\"tokens\":{\"input\":1000000,\"output\":750000,\"reasoning\":250000,\"cache\":{\"read\":1000000,\"write\":1000000}}";
+            string global = "{\"model\":{\"id\":\"global.amazon.ergo-1.0\",\"providerID\":\"amazon-bedrock\"}," + tokenData + "}";
+            string us = global.Replace("global.amazon.ergo-1.0", "us.amazon.ergo-1.0");
+            using (var db = new HistoryDatabase(provider.OpenCodeUsagePath))
+            {
+                db.Execute("CREATE TABLE session_message (type TEXT, data TEXT, time_created INTEGER)");
+                db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global, month.ToUnixTimeMilliseconds());
+                db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", us, month.AddDays(1).ToUnixTimeMilliseconds());
+                db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global, month.AddMilliseconds(-1).ToUnixTimeMilliseconds());
+                db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global.Replace("amazon-bedrock", "other-provider"), month.ToUnixTimeMilliseconds());
+                db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global.Replace("ergo-1.0", "other-model"), month.ToUnixTimeMilliseconds());
+            }
+            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            var estimate = state.Usage.Windows.Single();
+            Assert(estimate.Amount.HasValue && Math.Abs(estimate.Amount.Value - 11.088) < 0.000001 && estimate.IsEstimated,
+                "The estimate did not apply published rates to both profiles and filter out unrelated or older messages.");
+            Assert(Ui.LabelOf(estimate) == "Est. cost (OpenCode)" && estimate.Key == "Est. cost this month|",
+                "The estimate needs an explicit card caption and a stable history key.");
+
+            var old = "{\"role\":\"assistant\",\"providerID\":\"amazon-bedrock\",\"modelID\":\"global.amazon.ergo-1.0\"," + tokenData + "}";
+            Assert(Math.Abs(BedrockProvider.ErgoMessageCost(null, old).Value - 5.28) < 0.000001, "Legacy token records did not parse.");
+            settings.AwsBedrockSpendEnabled = true;
+            Assert(provider.Collect(new Probe(settings) { AllowNetwork = false }).Usage == null,
+                "Selecting AWS billed spend did not remove the estimate.");
+        }
+
+        private static void CloudTrailEstimate()
+        {
+            var settings = new Settings();
+            var provider = MockProvider();
+            var probe = new Probe(settings) { AllowNetwork = true };
+            const string counts = ",\"responseElements\":{\"usage\":{\"inputTokens\":1000000,\"outputTokens\":1000000}}";
+            Func<string, string> invocation = model => TrailEvent("Converse", "AwsApiCall",
+                "\"requestID\":\"" + model + "\",\"requestParameters\":{\"modelId\":\"" + model + "\"}" + counts);
+            string events = "{\"Events\":[" + string.Join(",", invocation("global.amazon.ergo-1.0"),
+                invocation("us.amazon.ergo-1.0"), invocation("unknown-model")) + "]}";
+            string now = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            string metrics = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }
+                .Select(id => Result(id, "Complete", new[] { now }, new[] { 10.0 })).ToArray());
+            int trailCalls = 0;
+            bool denied = false;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                if (args.StartsWith("cloudwatch ")) return new BedrockProvider.RunResult { Started = true, Out = metrics };
+                Assert(args.StartsWith("cloudtrail "), "The token estimate unexpectedly queried billing.");
+                trailCalls++;
+                return denied ? new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" }
+                    : new BedrockProvider.RunResult { Started = true, Out = events };
+            };
+            var state = provider.Collect(probe);
+            var estimate = state.Usage.Windows.Last();
+            Assert(trailCalls == 1 && estimate.IsEstimated && estimate.Amount.HasValue && Math.Abs(estimate.Amount.Value - 8.4) < 0.000001,
+                "The estimate did not price only the recognized Ergo profiles.");
+            Assert(state.Usage.Windows[0].Amount == 20 && Ui.LabelOf(estimate) == "Est. cost (CloudTrail)", "CloudTrail replaced CloudWatch usage or lacked a source label.");
+
+            denied = true;
+            provider.InvalidateNetwork();
+            state = provider.Collect(probe);
+            Assert(state.Usage.Source == "live" && state.Usage.Windows.Last().Amount == null,
+                "A denied CloudTrail estimate returned a value or marked healthy CloudWatch totals stale.");
+
+            settings.AwsBedrockEstimateFromOpenCode = true;
+            provider.InvalidateNetwork();
+            state = provider.Collect(probe);
+            Assert(trailCalls == 2 && Ui.LabelOf(state.Usage.Windows.Last()) == "Est. cost (OpenCode)",
+                "Changing the estimate source kept querying CloudTrail or kept its cost caption.");
+        }
+
+        private static void CloudWatchTimeout()
+        {
+            var provider = MockProvider();
+            var probe = new Probe(new Settings()) { AllowNetwork = true };
+            const string counts = ",\"responseElements\":{\"usage\":{\"inputTokens\":1000000,\"outputTokens\":1000000}}";
+            string invocation = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"timed\",\"requestParameters\":{\"modelId\":\"global.amazon.ergo-1.0\"}" + counts);
+            string emptyMetrics = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }
+                .Select(id => Result(id, "Complete", null, null)).ToArray());
+            bool timedOut = false;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                if (args.StartsWith("cloudwatch "))
+                    return timedOut ? new BedrockProvider.RunResult() : new BedrockProvider.RunResult { Started = true, Out = emptyMetrics };
+                Assert(!timedOut && args.StartsWith("cloudtrail "), "A CloudWatch timeout tried another request.");
+                return new BedrockProvider.RunResult { Started = true, Out = "{\"Events\":[" + invocation + "]}" };
+            };
+            var first = provider.Collect(probe).Usage;
+            Assert(first != null && first.Source == "live" && first.Windows.Single().Amount == 4,
+                "An independently fetched CloudTrail estimate should be live when CloudWatch has no datapoints.");
+            timedOut = true;
+            provider.InvalidateNetwork();
+            var cached = provider.Collect(probe).Usage;
+            Assert(cached != null && cached.Source == "cache" && cached.At == first.At && cached.Windows.Single().Amount == 4,
+                "A timeout lost the previous estimate or reported a new reading.");
+            var cold = MockProvider();
+            cold.Execute = provider.Execute;
+            Assert(cold.Collect(probe).Usage == null, "A fresh provider showed an estimate after a timeout.");
         }
 
         private static void CountRows()
@@ -350,6 +556,28 @@ namespace AIMeter
             Assert(BedrockProvider.CountText(950) == "950" && BedrockProvider.CountText(12300) == "12.3K", "Count text is wrong.");
             var spend = BedrockProvider.SpendWindow(new BedrockProvider.SpendReading { Profile = "", Region = "us-east-1", Month = "2026-12", Currency = "USD", Amount = 0, Estimated = true, FetchedUtc = Now });
             Assert(spend.NoBar && spend.AmountUnit == "USD" && spend.IsEstimated && spend.Detail != null, "The spend row lost its currency or estimated flag: " + spend.RightText);
+            Assert(Ui.LabelOf(spend) == "AWS billed cost this month" && spend.Key == "Spend this month (all regions)|",
+                "The billed cost needs an explicit card caption and a stable history key.");
+        }
+
+        private static void CompactRows()
+        {
+            var totals = new BedrockProvider.MetricTotals { RequestsToday = 104, RequestsMonth = 106,
+                InputToday = 412, InputMonth = 416, OutputToday = 66800, OutputMonth = 66800,
+                MissingTokensToday = 2, MissingTokensMonth = 2 };
+            var usage = BedrockProvider.CountUsage(totals, Now);
+            foreach (var w in usage.Windows)
+            {
+                var row = (StackPanel)Ui.UsageRow(w, usage, "AWS", showInlineReset: false);
+                var columns = (DockPanel)row.Children[0];
+                var label = (TextBlock)columns.Children[1];
+                row.Measure(new Size(280, 100));
+                row.Arrange(new Rect(0, 0, 280, row.DesiredSize.Height));
+                double available = label.ActualWidth;
+                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert(label.DesiredSize.Width <= available, "The compact row clipped " + w.Label);
+                Assert(((string)row.ToolTip).Contains(Ui.ResetText(w, usage)), "The reset time disappeared from the tooltip.");
+            }
         }
     }
 }

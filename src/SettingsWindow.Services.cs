@@ -240,9 +240,28 @@ namespace AIMeter
                     rows.Add(Row(null, L.T("AWS region"),
                         L.T("Regional request and token totals (UTC). CloudWatch API charges apply: six metrics per refresh, every 15 minutes."),
                         TextOption(S.AwsBedrockRegion, v => { S.AwsBedrockRegion = v; Changed(); C.RefreshNow(); })));
-                    rows.Add(Row(null, L.T("Account-wide spend this month"),
-                        L.T("Cost Explorer's Bedrock cost of the whole account for the current month, from the us-east-1 endpoint. Each query costs $0.01. Data can lag more than 24 hours; read at most once per 24 hours."),
-                        Toggle(S.AwsBedrockSpendEnabled, v => { S.AwsBedrockSpendEnabled = v; Changed(); C.RefreshNow(); })));
+                    var estimateSource = Combo(new[]
+                    {
+                        Tuple.Create("trail", L.T("CloudTrail")),
+                        Tuple.Create("opencode", L.T("Local OpenCode history")),
+                    }, S.AwsBedrockEstimateFromOpenCode ? "opencode" : "trail",
+                    v => { S.AwsBedrockEstimateFromOpenCode = v == "opencode"; Changed(); C.RefreshNow(); });
+                    Action updateEstimateSource = () =>
+                    {
+                        estimateSource.IsEnabled = !S.AwsBedrockSpendEnabled;
+                        estimateSource.Opacity = estimateSource.IsEnabled ? 1 : 0.55;
+                    };
+                    updateEstimateSource();
+                    rows.Add(Row(null, L.T("Cost source"),
+                        L.T("AWS Cost Explorer shows account-wide Bedrock spend. AWS charges $0.01 per query, at most once per 24 hours. Billing data can lag more than a day."),
+                        Combo(new[]
+                        {
+                            Tuple.Create("estimate", L.T("Token estimate")),
+                            Tuple.Create("billing", L.T("AWS Cost Explorer")),
+                        }, S.AwsBedrockSpendEnabled ? "billing" : "estimate",
+                        v => { S.AwsBedrockSpendEnabled = v == "billing"; updateEstimateSource(); Changed(); C.RefreshNow(); })));
+                    rows.Add(Row(null, L.T("Estimate from"),
+                        L.T("CloudTrail covers reported Ergo 1.0 input and output tokens across clients in the selected AWS region. Cache charges are excluded. OpenCode includes cache reads and writes for Ergo 1.0 calls in this PC's OpenCode history."), estimateSource));
                     break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),

@@ -15,6 +15,7 @@ namespace AIMeter
         public const string ShortFiveHours = "5h", ShortWeek = "7d", ShortMonth = "month", ShortDay = "1d";
 
         public string Label;      // English translation key, resolved by Ui.LabelOf when displayed.
+        public string DisplayLabel; // Optional caption that preserves Label as the metric identity.
         public string Suffix;     // Untranslated suffix, such as a model name.
         public string Short;      // Window kind: ShortFiveHours, ShortWeek, ShortMonth, ShortDay, "m" for a secondary limit or "$".
         public double Used;       // Percentage used, from 0 to 100.
