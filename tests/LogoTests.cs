@@ -16,7 +16,7 @@ namespace AIMeter
         {
             test("Without installed apps every service shows a readable logo or monogram", NoInstalledApps);
             test("An unknown service gets its own initial, not another app's icon", UnknownService);
-            test("Without the apps, Copilot and ChatGPT show their bundled official logos and Claude its initial", BundledLogos);
+            test("Without the apps, Copilot, ChatGPT, Grok and Modal show their bundled official logos and Claude its initial", BundledLogos);
         }
 
         private static void BundledLogos()
@@ -30,11 +30,13 @@ namespace AIMeter
                 Environment.SetEnvironmentVariable("AIMETER_HOME", Environment.GetEnvironmentVariable("AIMETER_REPOSITORY") ?? Environment.CurrentDirectory);
                 foreach (bool dark in new[] { true, false })
                 {
-                    foreach (string id in new[] { "openai", "copilot" })
+                    foreach (string id in new[] { "openai", "copilot", "grok", "modal" })
                     {
                         var image = Ui.Logo(id, 16, dark) as Image;
                         Assert(image != null && image.Source != null, "The bundled " + id + " logo was not used (" + (dark ? "dark" : "light") + ").");
                     }
+                    // xAI allows its Grok mark only unaltered, and it reaches the corners of its square.
+                    Assert(((Image)Ui.Logo("grok", 16, dark)).Clip == null, "The Grok mark has its corners rounded off.");
                     var claude = Ui.Logo("claude", 16, dark) as Border;
                     Assert(claude != null && ((TextBlock)claude.Child).Text == "C", "Claude did not fall back to its initial.");
                 }

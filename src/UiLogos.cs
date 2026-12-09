@@ -55,21 +55,23 @@ namespace AIMeter
             if (bmp == null) return Monogram(id, size, dark);
             var img = new Image { Source = bmp, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            // Round square web logos to match Windows app icons.
-            img.Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * 0.22, size * 0.22);
+            // Round square web logos to match Windows app icons. Grok's mark runs into two corners of its square, and xAI
+            // allows it only unaltered: rounding would cut its tips off.
+            if (id != "grok") img.Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * 0.22, size * 0.22);
             return img;
         }
 
         /// <summary>
         /// The official logo bundled for a built-in service whose app may be missing, black for the light theme and white
-        /// for the dark one: Antigravity's, GitHub's Copilot icon and OpenAI's Blossom (for ChatGPT and Codex), used as
-        /// published, only to identify the service. Claude has none: Anthropic allows its logo only with permission, so
-        /// without the Claude app the monogram stands in.
+        /// for the dark one: Antigravity's, GitHub's Copilot icon, OpenAI's Blossom (for ChatGPT and Codex) and xAI's Grok
+        /// mark, used as published, only to identify the service. Modal's mark keeps its colours in both themes, as Modal
+        /// asks. Claude has none: Anthropic allows its logo only with permission, so without the Claude app the monogram
+        /// stands in.
         /// </summary>
         private static Stream BundledLogo(string id, bool dark)
         {
-            if (id == "antigravity") return Program.OpenAsset("antigravity.png");
-            if (id == "openai" || id == "copilot") return Program.OpenAsset(id + (dark ? "-dark" : "") + ".png");
+            if (id == "antigravity" || id == "modal") return Program.OpenAsset(id + ".png");
+            if (id == "openai" || id == "copilot" || id == "grok") return Program.OpenAsset(id + (dark ? "-dark" : "") + ".png");
             return null;
         }
 

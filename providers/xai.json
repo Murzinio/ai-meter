@@ -4,6 +4,7 @@
   "monogram": "xA",
   "description": "Prepaid credit balance of your xAI API team.",
   "color": { "light": "#1A1A1A", "dark": "#5F6672" },
+  "logo": { "image": "xai.png", "imageDark": "xai-dark.png" },
   "detect": { "env": ["XAI_MANAGEMENT_API_KEY"] },
   "auth": {
     "type": "key",
