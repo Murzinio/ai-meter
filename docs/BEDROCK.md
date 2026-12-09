@@ -25,12 +25,15 @@ and it starts the CLI without a shell. Reading usage requires AWS credentials wi
   Event delivery can lag. Coverage is limited to these Bedrock Runtime management events and excludes Mantle.
   If the lookup cannot finish within its time budget, the app keeps the previous reading. See
   [Bedrock Runtime events in CloudTrail](https://docs.aws.amazon.com/bedrock/latest/userguide/logging-using-cloudtrail.html).
-- **Token estimate** (default): the **Estimate from** dropdown selects a source for the current UTC month.
+- **Token estimate** (opt-in): change **Cost source** from **Off** to **Token estimate**, then select a source
+  for the current UTC month under **Estimate from**.
   Both sources use published rates for Ergo 1.0 Global and US cross-Region inference profiles.
   [Amazon Ergo pricing](https://aws.amazon.com/products/ergo/pricing/)
-  - **CloudTrail** (default) uses reported input and output tokens from supported Bedrock Runtime events
+  - **CloudTrail** uses reported input and output tokens from supported Bedrock Runtime events
     in the selected AWS region, regardless of client. It requires `cloudtrail:LookupEvents` and excludes
-    cache charges and requests without token counts.
+    cache charges and requests without token counts. The first lookup covers the month to date. Later lookups
+    update the running total in memory using new events and a 15-minute overlap to catch delayed events. The total
+    resets at the start of each UTC month and is rebuilt after an app restart.
   - **Local OpenCode history** includes reported cache reads and writes and covers this PC's OpenCode calls.
 - **AWS billed spend** (opt-in): select **AWS Cost Explorer** in the **Cost source** dropdown to use `GetCostAndUsage`
   for the account-wide Bedrock spend of the current UTC

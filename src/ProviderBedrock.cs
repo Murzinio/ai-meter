@@ -31,9 +31,9 @@ namespace AIMeter
         private bool cliMissing, failed, authError, noMetrics, partial, invalidSettings;
         private string spendNotice, trailNotice;
         private double? cloudTrailCost;
-        private DateTime cloudTrailCostAtUtc;
         internal Func<string> LocateCli = CliPath;
         internal Func<string, string, int, Probe.ProcessResult> Execute = RunAws;
+        internal Func<DateTime> UtcNow = () => DateTime.UtcNow;
         private DateTime fetchedAt = DateTime.MinValue;
 
         public override string Id { get { return IdValue; } }
@@ -74,8 +74,10 @@ namespace AIMeter
         /// <summary>profile + "|" + region + "|" + UTC date: any change of these invalidates the cached reading at once.</summary>
         internal static string KeyOf(Settings s, DateTime nowUtc)
         {
-            return (s.AwsBedrockProfile ?? "").Trim() + "|" + (s.AwsBedrockRegion ?? "").Trim() + "|" + nowUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return ScopeOf(s) + "|" + nowUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
+
+        private static string ScopeOf(Settings s) { return (s.AwsBedrockProfile ?? "").Trim() + "|" + (s.AwsBedrockRegion ?? "").Trim(); }
 
         internal static string MonthOf(DateTime utc) { return utc.ToString("yyyy-MM", CultureInfo.InvariantCulture); }
 
@@ -86,13 +88,23 @@ namespace AIMeter
             var st = new ProviderState { Id = IdValue, Name = "Amazon Bedrock" };
             // CloudWatch calls may cost money too, so poll less often on battery.
             double interval = p.SavingPower ? 30 : 15;
-            var now = DateTime.UtcNow;
+            var now = UtcNow();
             string key = KeyOf(p.S, now);
-            if (liveKey != key) { live = null; spend = null; cloudTrailCost = null; fetchedAt = DateTime.MinValue; liveKey = key; cliMissing = failed = authError = noMetrics = partial = invalidSettings = false; spendNotice = trailNotice = null; } // New profile, region or UTC day: no old account data under it.
+            if (liveKey != key) { live = null; spend = null; fetchedAt = DateTime.MinValue; liveKey = key; cliMissing = failed = authError = noMetrics = partial = invalidSettings = false; spendNotice = trailNotice = null; } // New profile, region or UTC day: no old account data under it.
+            bool openCode = !p.S.AwsBedrockSpendEnabled && p.S.AwsBedrockEstimateFromOpenCode;
+            bool estimateFromTrail = !p.S.AwsBedrockSpendEnabled && !openCode && p.S.AwsBedrockEstimateFromCloudTrail;
+            string estimateKey = estimateFromTrail ? ScopeOf(p.S) + "|" + MonthOf(now) : null;
+            if (trailEstimateKey != estimateKey)
+            {
+                trailEstimateKey = estimateKey;
+                trailEstimate = null;
+                cloudTrailCost = null;
+                fetchedAt = DateTime.MinValue;
+            }
             if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval)
             {
                 fetchedAt = DateTime.Now;
-                Refresh(p.S, now);
+                Refresh(p.S, now, estimateFromTrail);
             }
             if (live != null)
             {
@@ -104,17 +116,16 @@ namespace AIMeter
                 if (st.Usage == null) st.Usage = new Usage { Source = "cache", At = spend.FetchedUtc.ToLocalTime(), Identity = key };
                 st.Usage = st.Usage.With(new[] { SpendWindow(spend) });
             }
-            else if (!p.S.AwsBedrockSpendEnabled)
+            else if (openCode || estimateFromTrail)
             {
-                bool openCode = p.S.AwsBedrockEstimateFromOpenCode;
                 var estimate = openCode ? OpenCodeEstimateWindow(p, now) : CloudTrailEstimateWindow(now, cloudTrailCost);
                 if (st.Usage == null && estimate.Amount.HasValue)
                 {
-                    bool stale = failed || (DateTime.UtcNow - cloudTrailCostAtUtc).TotalMinutes > interval + 2;
+                    bool stale = failed || (now - trailReadThroughUtc).TotalMinutes > interval + 2;
                     st.Usage = new Usage
                     {
                         Source = openCode ? "local" : stale ? "cache" : "live",
-                        At = openCode ? DateTime.Now : cloudTrailCostAtUtc.ToLocalTime(),
+                        At = openCode ? DateTime.Now : trailReadThroughUtc.ToLocalTime(),
                         Identity = openCode ? "opencode-local" : (ProfileOf(p.S) ?? "") + "|" + RegionOf(p.S),
                     };
                 }
@@ -133,7 +144,7 @@ namespace AIMeter
             return st;
         }
 
-        private void Refresh(Settings s, DateTime now)
+        private void Refresh(Settings s, DateTime now, bool estimateFromTrail)
         {
             string exe = LocateCli();
             cliMissing = exe == null;
@@ -159,15 +170,9 @@ namespace AIMeter
             bool cloudWatchOk = r.Started && r.Exit == 0;
             string err = r.Err ?? "";   // Classified only. AWS error text can include account or credential details.
             bool denied = !cloudWatchOk && AccessDenied(err);
-            bool estimateFromTrail = !s.AwsBedrockSpendEnabled && !s.AwsBedrockEstimateFromOpenCode;
             MetricTotals trail = null;
             if (denied || (cloudWatchOk && estimateFromTrail))
-                trail = ReadCloudTrail(exe, profile, region, now, forUsage: denied);
-            if (!estimateFromTrail || cloudWatchOk || trail != null || authError)
-            {
-                cloudTrailCost = trail == null ? null : trail.CloudTrailCost;
-                cloudTrailCostAtUtc = now;
-            }
+                trail = ReadCloudTrail(exe, profile, region, now, forUsage: denied, forEstimate: estimateFromTrail);
             MetricTotals totals;
             if (cloudWatchOk)
                 totals = ParseMetricData(r.Out, now);
@@ -240,7 +245,6 @@ namespace AIMeter
         {
             public double RequestsToday, InputToday, OutputToday, RequestsMonth, InputMonth, OutputMonth;
             public int MissingTokensToday, MissingTokensMonth;
-            public double? CloudTrailCost;
             public bool AnyReading;   // False when no query returned any value: no metrics, never fabricated zeros.
             public bool Partial;      // A missing query, a non-Complete status or a NextToken: totals must not read as complete.
         }
