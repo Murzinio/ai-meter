@@ -565,19 +565,30 @@ namespace AIMeter
             var totals = new BedrockProvider.MetricTotals { RequestsToday = 104, RequestsMonth = 106,
                 InputToday = 412, InputMonth = 416, OutputToday = 66800, OutputMonth = 66800,
                 MissingTokensToday = 2, MissingTokensMonth = 2 };
-            var usage = BedrockProvider.CountUsage(totals, Now);
-            foreach (var w in usage.Windows)
+            string previousLanguage = L.Lang;
+            try
             {
-                var row = (StackPanel)Ui.UsageRow(w, usage, "AWS", showInlineReset: false);
-                var columns = (DockPanel)row.Children[0];
-                var label = (TextBlock)columns.Children[1];
-                row.Measure(new Size(280, 100));
-                row.Arrange(new Rect(0, 0, 280, row.DesiredSize.Height));
-                double available = label.ActualWidth;
-                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                Assert(label.DesiredSize.Width <= available, "The compact row clipped " + w.Label);
-                Assert(((string)row.ToolTip).Contains(Ui.ResetText(w, usage)), "The reset time disappeared from the tooltip.");
+                foreach (var language in L.Languages)
+                {
+                    L.Init(language.Key);
+                    var usage = BedrockProvider.CountUsage(totals, Now);
+                    foreach (var w in usage.Windows)
+                    {
+                        if (language.Key != "en")
+                            Assert(Ui.LabelOf(w) != w.Label, "Missing " + language.Key + " translation for " + w.Label);
+                        var row = (StackPanel)Ui.UsageRow(w, usage, "AWS", showInlineReset: false);
+                        var columns = (DockPanel)row.Children[0];
+                        var label = (TextBlock)columns.Children[1];
+                        row.Measure(new Size(280, 100));
+                        row.Arrange(new Rect(0, 0, 280, row.DesiredSize.Height));
+                        double available = label.ActualWidth;
+                        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                        Assert(label.DesiredSize.Width <= available, "The compact row clipped " + Ui.LabelOf(w) + " in " + language.Key);
+                        Assert(((string)row.ToolTip).Contains(Ui.ResetText(w, usage)), "The reset time disappeared from the tooltip.");
+                    }
+                }
             }
+            finally { L.Init(previousLanguage); }
         }
     }
 }
