@@ -36,7 +36,7 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
 
 1. Publish the first version by hand and wait until it is live in the Store.
 2. In Partner Center, associate a Microsoft Entra ID tenant with the account (*Account settings → Tenants*), [register an application](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app) in that tenant, then add it under *Account settings → User management → Microsoft Entra applications* with the **Manager** role. Create a client secret for it.
-3. Repository **secrets** (*Settings → Secrets and variables → Actions → Secrets*), with the names Microsoft's guide uses:
+3. **Environment secrets** of the `microsoft-store` environment (*Settings → Environments → microsoft-store → Environment secrets*), with the names Microsoft's guide uses. Keep them out of the repository secrets: a repository secret can be read by any workflow that runs in the repository, while an environment secret reaches only the `store` job, and only after the environment's rules (step 5) pass:
 
    | Secret | Value |
    |---|---|
@@ -46,7 +46,11 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
    | `SELLER_ID` | Seller ID (also shown as Publisher ID) from Partner Center *Account settings → Developer settings / Identifiers* |
 
 4. Repository **variable** `STORE_PRODUCT_ID`: the Store ID of the app (12 characters, such as `9NXXXXXXXXXX`, under *Product management → Product identity*). The job runs only when this variable and `STORE_IDENTITY_NAME` are set.
-5. Optional: add required reviewers to the `microsoft-store` environment (*Settings → Environments*) to approve each submission by hand before it starts.
+5. Protect the `microsoft-store` environment (*Settings → Environments*); only the repository owner can change these rules. Submissions to the Store are the owner's alone ([MAINTAINERS.md](../MAINTAINERS.md)):
+   - **Deployment branches and tags:** selected tags only, with the pattern `v*`.
+   - **Required reviewers:** the owner only, who approves each submission by hand before it starts. Leave *Prevent self-review* off: the owner pushes the tag that starts the run.
+   - Leave *Allow administrators to bypass configured protection rules* on or off as preferred: the only administrator is the owner.
+   - Release tags can be created only by the owner: the *Protect release tags* ruleset restricts creations, updates and deletions of `v*` tags to the repository admin.
 
 The CLI recreates the submission from the last published one, so the listing, screenshots and *What's new* text stay as they were; edit them in Partner Center when they need to change. Microsoft supports this flow for free apps only, which AI Meter is.
 
