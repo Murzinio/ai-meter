@@ -394,7 +394,7 @@ namespace AIMeter
 
         /// <summary>
         /// Move coding-agent sessions from the local card to the card of the service they use, when that card is shown:
-        /// a Pi session on OpenRouter belongs with OpenRouter's limits. Sessions of other providers stay with the agents.
+        /// a session on OpenRouter belongs with OpenRouter's limits. Sessions of other providers stay with the agents.
         /// </summary>
         internal static void PlaceAgentSessions(Snapshot snap)
         {
