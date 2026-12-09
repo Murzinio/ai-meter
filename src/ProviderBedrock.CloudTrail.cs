@@ -9,12 +9,23 @@ namespace AIMeter
 {
     internal sealed partial class BedrockProvider
     {
-        private MetricTotals ReadCloudTrail(string exe, string profile, string region, DateTime now, bool forUsage)
+        private CloudTrailInvocations trailEstimate;
+        private string trailEstimateKey;
+        private DateTime trailReadThroughUtc;
+
+        private MetricTotals ReadCloudTrail(string exe, string profile, string region, DateTime now, bool forUsage, bool forEstimate)
         {
+            DateTime start = MonthStartUtc(now);
+            if (forEstimate && trailEstimate != null)
+            {
+                // Event history can lag. Revisit a short overlap and deduplicate by request ID.
+                DateTime overlap = trailReadThroughUtc.AddMinutes(-15);
+                if (overlap > start && overlap < now) start = overlap;
+            }
             string args = "cloudtrail lookup-events --region " + Quote(region)
                 + (profile == null ? "" : " --profile " + Quote(profile))
                 + " --lookup-attributes AttributeKey=EventSource,AttributeValue=bedrock.amazonaws.com"
-                + " --start-time " + Quote(AwsTime(MonthStartUtc(now)))
+                + " --start-time " + Quote(AwsTime(start))
                 + " --end-time " + Quote(AwsTime(now)) + CommonArgs;
             var events = new CloudTrailInvocations(now);
             var pageTokens = new HashSet<string>(StringComparer.Ordinal);
@@ -28,14 +39,28 @@ namespace AIMeter
                 var result = Execute(exe, args + (next == null ? "" : " --next-token=" + Quote(next)), remainingMs);
                 if (!result.Started || result.Exit != 0)
                 {
-                    if (forUsage && AccessDenied(result.Err ?? ""))
+                    bool denied = AccessDenied(result.Err ?? "");
+                    bool authFailed = AuthFailed(result.Err ?? "");
+                    if (forEstimate && (denied || authFailed)) cloudTrailCost = null;
+                    if (forUsage && denied)
                         trailNotice = L.T("Bedrock usage needs cloudwatch:GetMetricData or cloudtrail:LookupEvents");
-                    else if (forUsage && AuthFailed(result.Err ?? ""))
+                    else if (forUsage && authFailed)
                         authError = true;
                     break;
                 }
                 if (!events.AddPage(result.Out, out next) || (next != null && !pageTokens.Add(next))) break;
-                if (next == null) return events.Totals();
+                if (next == null)
+                {
+                    if (forEstimate)
+                    {
+                        if (trailEstimate == null) trailEstimate = new CloudTrailInvocations(now);
+                        trailEstimate.Merge(events);
+                        trailReadThroughUtc = now;
+                        cloudTrailCost = trailEstimate.EstimatedCost;
+                        events = trailEstimate;
+                    }
+                    return forUsage ? events.Totals(now) : null;
+                }
                 // LookupEvents allows two requests per second per account and region.
                 int pauseMs = 550 - (int)pageTimer.ElapsedMilliseconds;
                 if (pauseMs > 0) Thread.Sleep(pauseMs);
@@ -57,6 +82,10 @@ namespace AIMeter
             private readonly DateTime monthStart;
             private readonly Dictionary<string, Invocation> calls = new Dictionary<string, Invocation>(StringComparer.Ordinal);
             private readonly Dictionary<string, TokenCounts> completions = new Dictionary<string, TokenCounts>(StringComparer.Ordinal);
+            private decimal cost;
+            private int priced;
+
+            public double? EstimatedCost { get { return priced > 0 ? (double?)cost : null; } }
 
             private sealed class Invocation
             {
@@ -132,17 +161,49 @@ namespace AIMeter
                 return input.HasValue && output.HasValue ? new TokenCounts { Input = input.Value, Output = output.Value } : null;
             }
 
-            public MetricTotals Totals()
+            public void Merge(CloudTrailInvocations batch)
+            {
+                // A completion can arrive in a later batch than its request. Reprice only IDs touched by the batch.
+                var ids = new HashSet<string>(batch.calls.Keys, StringComparer.Ordinal);
+                ids.UnionWith(batch.completions.Keys);
+                foreach (string id in ids)
+                {
+                    double? before = CostOf(id);
+                    Invocation call;
+                    TokenCounts completion;
+                    if (batch.calls.TryGetValue(id, out call)) calls[id] = call;
+                    if (batch.completions.TryGetValue(id, out completion)) completions[id] = completion;
+                    double? after = CostOf(id);
+                    cost += (decimal)(after ?? 0) - (decimal)(before ?? 0);
+                    priced += (after.HasValue ? 1 : 0) - (before.HasValue ? 1 : 0);
+                }
+            }
+
+            private TokenCounts TokensOf(string id, Invocation call)
+            {
+                if (!call.Streaming) return call.Tokens;
+                TokenCounts completion;
+                return completions.TryGetValue(id, out completion) ? completion : null;
+            }
+
+            private double? CostOf(string id)
+            {
+                Invocation call;
+                if (!calls.TryGetValue(id, out call)) return null;
+                var tokens = TokensOf(id, call);
+                return tokens == null ? null : ErgoTokenCost(call.Model, tokens.Input, tokens.Output);
+            }
+
+            public MetricTotals Totals(DateTime current)
             {
                 var totals = new MetricTotals { AnyReading = calls.Count > 0 };
                 foreach (var entry in calls)
                 {
                     var call = entry.Value;
-                    bool today = call.StartedUtc.Date == now.Date;
+                    bool today = call.StartedUtc.Date == current.Date;
                     totals.RequestsMonth++;
                     if (today) totals.RequestsToday++;
-                    TokenCounts tokens = call.Tokens;
-                    if (call.Streaming) completions.TryGetValue(entry.Key, out tokens);
+                    TokenCounts tokens = TokensOf(entry.Key, call);
                     if (tokens == null)
                     {
                         totals.MissingTokensMonth++;
@@ -151,8 +212,6 @@ namespace AIMeter
                     }
                     totals.InputMonth += tokens.Input;
                     totals.OutputMonth += tokens.Output;
-                    double? estimate = ErgoTokenCost(call.Model, tokens.Input, tokens.Output);
-                    if (estimate.HasValue) totals.CloudTrailCost = (totals.CloudTrailCost ?? 0) + estimate.Value;
                     if (today)
                     {
                         totals.InputToday += tokens.Input;

@@ -37,7 +37,8 @@ namespace AIMeter
             test("CloudTrail fallback joins paged completions, counts unique successful calls, and labels missing tokens", CloudTrailFallback);
             test("CloudTrail page failures do not replace the last reading and credential failures skip fallback", CloudTrailFailure);
             test("OpenCode estimates use the UTC month and model-specific cache pricing", EstimatedSpend);
-            test("The default CloudTrail estimate prices Ergo without OpenCode and leaves CloudWatch usage intact", CloudTrailEstimate);
+            test("The opt-in CloudTrail estimate prices Ergo without OpenCode and leaves CloudWatch usage intact", CloudTrailEstimate);
+            test("CloudTrail estimates roll forward, join delayed events, retry incomplete reads and reset by UTC month and region", IncrementalCloudTrailEstimate);
             test("CloudWatch timeouts skip extra network work and retain the prior CloudTrail estimate as cached", CloudWatchTimeout);
             test("Failed billing attempts are spaced across restarts", BillingFailures);
             test("Bad settings never fall back to another AWS account", InvalidSettingsFlow);
@@ -225,6 +226,7 @@ namespace AIMeter
         {
             var s = new Settings();
             Assert(!s.AwsBedrockEnabled && !s.AwsBedrockSpendEnabled, "Bedrock or its spend is on by default.");
+            Assert(!s.AwsBedrockEstimateFromCloudTrail && !s.AwsBedrockEstimateFromOpenCode, "Cost estimation is on by default.");
             Assert(s.AwsBedrockRegion == "us-east-1" && s.AwsBedrockProfile == "", "The region/profile defaults are wrong.");
         }
 
@@ -359,7 +361,12 @@ namespace AIMeter
 
         private static string TrailEvent(string method, string type, string fields)
         {
-            string started = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            return TrailEvent(method, type, fields, DateTime.UtcNow.Date);
+        }
+
+        private static string TrailEvent(string method, string type, string fields, DateTime at)
+        {
+            string started = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             string body = "{\"eventSource\":\"bedrock.amazonaws.com\",\"eventName\":\"" + method
                 + "\",\"eventTime\":\"" + started + "\",\"eventType\":\"" + type + "\"," + fields + "}";
             return "{\"CloudTrailEvent\":" + Json.Serialize(body) + "}";
@@ -395,8 +402,7 @@ namespace AIMeter
             Assert(windows[0].Amount == 2 && windows[1].Amount == 2, "CloudTrail duplicated calls or counted an unrelated or rejected request.");
             Assert(windows[2].Amount == null && windows[2].RightText.Contains("42"), "Fractional token counts were treated as valid.");
             Assert(windows[5].Amount == null && windows[5].RightText.Contains("18"), "The matching completion's output was missing or doubled.");
-            Assert(windows[6].Amount.HasValue && Math.Abs(windows[6].Amount.Value - 0.000096) < 0.000000001,
-                "The estimate should reuse the joined, deduplicated CloudTrail events.");
+            Assert(windows.Count == 6, "The usage fallback must not add a cost estimate by default.");
         }
 
         private static void CloudTrailFailure()
@@ -500,6 +506,10 @@ namespace AIMeter
                     : new Probe.ProcessResult { Started = true, Out = events };
             };
             var state = provider.Collect(probe);
+            Assert(trailCalls == 0 && state.Usage.Windows.Count == 6, "The default made an extra request or added an estimate row.");
+
+            settings.AwsBedrockEstimateFromCloudTrail = true;
+            state = provider.Collect(probe);
             var estimate = state.Usage.Windows.Last();
             Assert(trailCalls == 1 && estimate.IsEstimated && estimate.Amount.HasValue && Math.Abs(estimate.Amount.Value - 8.4) < 0.000001,
                 "The estimate did not price only the recognized Ergo profiles.");
@@ -518,10 +528,73 @@ namespace AIMeter
                 "Changing the estimate source kept querying CloudTrail or kept its cost caption.");
         }
 
+        private static void IncrementalCloudTrailEstimate()
+        {
+            var settings = new Settings { AwsBedrockEstimateFromCloudTrail = true };
+            var probe = new Probe(settings) { AllowNetwork = true };
+            var provider = MockProvider();
+            var now = new DateTime(2026, 12, 31, 23, 45, 0, DateTimeKind.Utc);
+            provider.UtcNow = () => now;
+            const string model = "\"requestParameters\":{\"modelId\":\"global.amazon.ergo-1.0\"}";
+            const string usage = "\"responseElements\":{\"usage\":{\"inputTokens\":1000000,\"outputTokens\":1000000}}";
+            string call = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"first\"," + model + "," + usage, now.AddMinutes(-1));
+            string stream = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"stream\"," + model, now.AddMinutes(-1));
+            string completion = TrailEvent("ConverseStream", "AwsServiceEvent", "\"serviceEventDetails\":{\"parentRequestId\":\"stream\","
+                + "\"AdditionalEventData\":{\"additionalEntries\":{\"inputTokens\":1000000,\"outputTokens\":1000000}}}", now);
+            string events = call + "," + stream;
+            string expectedStart = "2026-12-01T00:00:00Z";
+            bool incomplete = false;
+            bool cloudWatchDenied = false;
+            int lookups = 0;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                if (args.StartsWith("cloudwatch "))
+                    return cloudWatchDenied ? new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied" }
+                        : new Probe.ProcessResult { Started = true, Out = Response(new[] { "q_invocations", "q_input", "q_output",
+                            "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", null, null)).ToArray()) };
+                Assert(args.Contains("--start-time \"" + expectedStart + "\""), "Unexpected incremental window: " + args);
+                lookups++;
+                if (args.Contains("--next-token")) return new Probe.ProcessResult { Started = true, Exit = 1 };
+                return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + events + "]"
+                    + (incomplete ? ",\"NextToken\":\"retry\"" : "") + "}" };
+            };
+            Action<double> checkCost = expected =>
+            {
+                provider.InvalidateNetwork();
+                var usageState = provider.Collect(probe).Usage;
+                var amount = usageState.Windows.Last().Amount;
+                Assert(amount.HasValue && Math.Abs(amount.Value - expected) < 0.000001, "Incorrect running estimate.");
+            };
+            checkCost(4);
+            now = now.AddMinutes(6);
+            expectedStart = "2026-12-31T23:30:00Z";
+            events = call + "," + completion;
+            incomplete = true;
+            checkCost(4);
+            now = now.AddMinutes(6);
+            incomplete = false;
+            cloudWatchDenied = true;
+            checkCost(8);
+            Assert(lookups == 4, "The opted-in fallback should share the incremental lookup with the estimate.");
+            now = now.AddMinutes(1);
+            expectedStart = "2026-12-31T23:42:00Z";
+            events = "";
+            checkCost(8);
+
+            now = now.AddMinutes(10);
+            expectedStart = "2027-01-01T00:00:00Z";
+            Assert(provider.Collect(probe).Usage == null, "A new UTC month reused the previous estimate.");
+            events = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"january\"," + model + "," + usage, now);
+            checkCost(4);
+            settings.AwsBedrockRegion = "eu-north-1";
+            events = "";
+            Assert(provider.Collect(probe).Usage == null, "A different region reused the previous estimate.");
+        }
+
         private static void CloudWatchTimeout()
         {
             var provider = MockProvider();
-            var probe = new Probe(new Settings()) { AllowNetwork = true };
+            var probe = new Probe(new Settings { AwsBedrockEstimateFromCloudTrail = true }) { AllowNetwork = true };
             const string counts = ",\"responseElements\":{\"usage\":{\"inputTokens\":1000000,\"outputTokens\":1000000}}";
             string invocation = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"timed\",\"requestParameters\":{\"modelId\":\"global.amazon.ergo-1.0\"}" + counts);
             string emptyMetrics = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }
@@ -535,12 +608,13 @@ namespace AIMeter
                 return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + invocation + "]}" };
             };
             var first = provider.Collect(probe).Usage;
-            Assert(first != null && first.Source == "live" && first.Windows.Single().Amount == 4,
+            Assert(first != null && first.Source == "live" && Math.Abs(first.Windows.Single().Amount.GetValueOrDefault() - 4) < 0.000001,
                 "An independently fetched CloudTrail estimate should be live when CloudWatch has no datapoints.");
             timedOut = true;
             provider.InvalidateNetwork();
             var cached = provider.Collect(probe).Usage;
-            Assert(cached != null && cached.Source == "cache" && cached.At == first.At && cached.Windows.Single().Amount == 4,
+            Assert(cached != null && cached.Source == "cache" && cached.At == first.At
+                && Math.Abs(cached.Windows.Single().Amount.GetValueOrDefault() - 4) < 0.000001,
                 "A timeout lost the previous estimate or reported a new reading.");
             var cold = MockProvider();
             cold.Execute = provider.Execute;

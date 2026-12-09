@@ -245,10 +245,16 @@ namespace AIMeter
                         Tuple.Create("trail", L.T("CloudTrail")),
                         Tuple.Create("opencode", L.T("Local OpenCode history")),
                     }, S.AwsBedrockEstimateFromOpenCode ? "opencode" : "trail",
-                    v => { S.AwsBedrockEstimateFromOpenCode = v == "opencode"; Changed(); C.RefreshNow(); });
+                    v =>
+                    {
+                        S.AwsBedrockEstimateFromOpenCode = v == "opencode";
+                        S.AwsBedrockEstimateFromCloudTrail = v == "trail";
+                        Changed(); C.RefreshNow();
+                    });
                     Action updateEstimateSource = () =>
                     {
-                        estimateSource.IsEnabled = !S.AwsBedrockSpendEnabled;
+                        estimateSource.IsEnabled = !S.AwsBedrockSpendEnabled
+                            && (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail);
                         estimateSource.Opacity = estimateSource.IsEnabled ? 1 : 0.55;
                     };
                     updateEstimateSource();
@@ -256,10 +262,22 @@ namespace AIMeter
                         L.T("AWS Cost Explorer shows account-wide Bedrock spend. AWS charges $0.01 per query, at most once per 24 hours. Billing data can lag more than a day."),
                         Combo(new[]
                         {
+                            Tuple.Create("off", L.T("Off")),
                             Tuple.Create("estimate", L.T("Token estimate")),
                             Tuple.Create("billing", L.T("AWS Cost Explorer")),
-                        }, S.AwsBedrockSpendEnabled ? "billing" : "estimate",
-                        v => { S.AwsBedrockSpendEnabled = v == "billing"; updateEstimateSource(); Changed(); C.RefreshNow(); })));
+                        }, S.AwsBedrockSpendEnabled ? "billing"
+                            : (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail) ? "estimate" : "off",
+                        v =>
+                        {
+                            S.AwsBedrockSpendEnabled = v == "billing";
+                            if (v != "billing")
+                            {
+                                bool openCode = (string)((ComboBoxItem)estimateSource.SelectedItem).Tag == "opencode";
+                                S.AwsBedrockEstimateFromOpenCode = v == "estimate" && openCode;
+                                S.AwsBedrockEstimateFromCloudTrail = v == "estimate" && !openCode;
+                            }
+                            updateEstimateSource(); Changed(); C.RefreshNow();
+                        })));
                     rows.Add(Row(null, L.T("Estimate from"),
                         L.T("CloudTrail covers reported Ergo 1.0 input and output tokens across clients in the selected AWS region. Cache charges are excluded. OpenCode includes cache reads and writes for Ergo 1.0 calls in this PC's OpenCode history."), estimateSource));
                     break;
