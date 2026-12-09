@@ -36,7 +36,7 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
 
 1. Publish the first version by hand and wait until it is live in the Store.
 2. In Partner Center, associate a Microsoft Entra ID tenant with the account (*Account settings → Tenants*), [register an application](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app) in that tenant, then add it under *Account settings → User management → Microsoft Entra applications* with the **Manager** role. Create a client secret for it.
-3. Repository **secrets** (*Settings → Secrets and variables → Actions → Secrets*), with the names Microsoft's guide uses:
+3. **Environment secrets** of the `microsoft-store` environment (*Settings → Environments → microsoft-store → Environment secrets*), with the names Microsoft's guide uses. Keep them out of the repository secrets: a repository secret can be read by any workflow that runs in the repository, while an environment secret reaches only the `store` job, and only after the environment's rules (step 5) pass:
 
    | Secret | Value |
    |---|---|
@@ -46,7 +46,11 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
    | `SELLER_ID` | Seller ID (also shown as Publisher ID) from Partner Center *Account settings → Developer settings / Identifiers* |
 
 4. Repository **variable** `STORE_PRODUCT_ID`: the Store ID of the app (12 characters, such as `9NXXXXXXXXXX`, under *Product management → Product identity*). The job runs only when this variable and `STORE_IDENTITY_NAME` are set.
-5. Optional: add required reviewers to the `microsoft-store` environment (*Settings → Environments*) to approve each submission by hand before it starts.
+5. Protect the `microsoft-store` environment (*Settings → Environments*); only the repository owner can change these rules. Submissions to the Store are the owner's alone ([MAINTAINERS.md](../MAINTAINERS.md)):
+   - **Deployment branches and tags:** selected tags only, with the pattern `v*`.
+   - **Required reviewers:** the owner only, who approves each submission by hand before it starts. Leave *Prevent self-review* off: the owner pushes the tag that starts the run.
+   - Leave *Allow administrators to bypass configured protection rules* on or off as preferred: the only administrator is the owner.
+   - Release tags can be created only by the owner: the *Protect release tags* ruleset restricts creations, updates and deletions of `v*` tags to the repository admin.
 
 The CLI recreates the submission from the last published one, so the listing, screenshots and *What's new* text stay as they were; edit them in Partner Center when they need to change. Microsoft supports this flow for free apps only, which AI Meter is.
 
@@ -60,12 +64,12 @@ The packaged app does not look for updates by itself. In **Settings → About**,
 
 Up to 0.13.1 the app made the query alone, once a day and in the background. On a Store install of 0.12.0 that query was seen to leave the update in the Store's download queue as *paused* (2026-11-28, `SearchForUpdatesWithPausedAdd` in the `Microsoft-Windows-Store/Operational` log); whether a paused item also holds back the Store's automatic update is not known. That is why the background query was removed.
 
-**Not verified on a Store install yet**, and it can be only there, because a sideloaded package gets no answer from the Store. Check with the first Store release that carries it, ideally through a [package flight](https://learn.microsoft.com/windows/apps/publish/package-flights) before the public release:
+**Verified on a Store install** (it can be only there, because a sideloaded package gets no answer from the Store) with the update from 0.14.0 to 0.14.1 on 2026-12-06. In the `Microsoft-Windows-Store/Operational` log, *Check for updates* found the update and queued it as paused (`addAsPaused = true`). *Update* resumed it, the update downloaded and installed with no error, and the new version started again by itself in the second the install ended.
 
-- *Check for updates* finds a pending update and leaves no paused item in Microsoft Store → Downloads;
-- *Update* installs it;
-- the app starts again by itself afterwards, without opening the panel;
-- with the app left running, the Store's automatic update still arrives.
+Still to check with a later release, ideally through a [package flight](https://learn.microsoft.com/windows/apps/publish/package-flights) before the public release:
+
+- after *Check for updates* without *Update*, whether the paused item stays in Microsoft Store → Downloads;
+- with the app left running, whether the Store's automatic update still arrives.
 
 ## Submission answers
 
