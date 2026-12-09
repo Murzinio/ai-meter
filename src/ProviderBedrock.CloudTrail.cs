@@ -168,7 +168,7 @@ namespace AIMeter
             object raw;
             if (data == null || !data.TryGetValue(key, out raw) || raw is bool) return null;
             double? value = Json.Num(data, key);
-            return value.HasValue && value.Value >= 0 && value.Value <= long.MaxValue && value.Value == Math.Floor(value.Value)
+            return value.HasValue && value.Value >= 0 && value.Value <= long.MaxValue && value.Value % 1 <= 0
                 ? value : null;
         }
     }
