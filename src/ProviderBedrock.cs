@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -34,7 +33,7 @@ namespace AIMeter
         private double? cloudTrailCost;
         private DateTime cloudTrailCostAtUtc;
         internal Func<string> LocateCli = CliPath;
-        internal Func<string, string, int, RunResult> Execute = RunAws;
+        internal Func<string, string, int, Probe.ProcessResult> Execute = RunAws;
         private DateTime fetchedAt = DateTime.MinValue;
 
         public override string Id { get { return IdValue; } }
@@ -44,8 +43,8 @@ namespace AIMeter
         /// <summary>The AWS CLI: on the PATH (process, user and machine, the latter read live from the registry), then the standard install folders.</summary>
         internal static string CliPath()
         {
-            string p = OnAnyPath("aws.exe") ?? OnAnyPath("aws");
-            if (p != null) return p;
+            string p = OnAnyPath("aws.exe");
+            if (p != null) return Path.GetFullPath(p);
             foreach (var f in new[]
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Amazon\AWSCLIV2\aws.exe"),
@@ -325,7 +324,7 @@ namespace AIMeter
             int missing, double requests)
         {
             string text = CountText(value);
-            if (missing > 0) text = missing == requests ? L.T("Unavailable") : L.F("{0} reported", text);
+            if (missing > 0) text = missing >= requests ? L.T("Unavailable") : L.F("{0} reported", text);
             return new UsageWindow
             {
                 Label = label, AmountUnit = unit, Short = span, NoBar = true,
@@ -578,37 +577,21 @@ namespace AIMeter
             return b.Append('\\', slashes * 2).Append('"').ToString();
         }
 
-        internal sealed class RunResult { public bool Started; public int Exit; public string Out, Err; }
-
-        /// <summary>Runs the AWS CLI without a shell, bounded, keeping stdout, stderr and the exit code apart (Probe.Run cannot tell them).</summary>
         private const string CommonArgs = " --output json --no-cli-pager --no-paginate --cli-connect-timeout 5 --cli-read-timeout 20";
 
-        internal static RunResult RunAws(string exe, string args, int timeoutMs)
+        private static readonly Dictionary<string, string> AwsProcessEnvironment = new Dictionary<string, string>
         {
-            var r = new RunResult();
-            try
-            {
-                var psi = new ProcessStartInfo(exe, args)
-                {
-                    UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-                    RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
-                };
-                psi.EnvironmentVariables["AWS_MAX_ATTEMPTS"] = "1";
-                psi.EnvironmentVariables["AWS_CLI_AUTO_PROMPT"] = "off";
-                using (var p = Process.Start(psi))
-                {
-                    var outTask = p.StandardOutput.ReadToEndAsync();
-                    var errTask = p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { /* The process already exited. */ } return r; }
-                    r.Started = true;
-                    r.Exit = p.ExitCode;
-                    r.Out = outTask.Result;
-                    r.Err = errTask.Result;
-                }
-            }
-            catch (System.ComponentModel.Win32Exception) { /* The caller receives a failed-start result. */ }
-            catch (InvalidOperationException) { /* The caller receives a failed-process result. */ }
-            return r;
+            { "AWS_MAX_ATTEMPTS", "1" },
+            { "AWS_CLI_AUTO_PROMPT", "off" },
+        };
+
+        internal static Probe.ProcessResult RunAws(string exe, string args, int timeoutMs)
+        {
+            // Launch only the Windows AWS CLI located on disk. Probe starts it directly without a shell.
+            if (!string.Equals(Path.GetFileName(exe), "aws.exe", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(exe, Path.GetFullPath(exe), StringComparison.OrdinalIgnoreCase))
+                return new Probe.ProcessResult();
+            return Probe.RunProcess(exe, args, timeoutMs, Encoding.UTF8, AwsProcessEnvironment);
         }
     }
 }

@@ -275,6 +275,15 @@ namespace AIMeter
         /// <summary>Runs a program without a window and returns its output (null if it fails or times out).</summary>
         public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding)
         {
+            return RunProcess(exe, args, timeoutMs, outputEncoding, captureError: false).Out;
+        }
+
+        internal sealed class ProcessResult { public bool Started; public int Exit; public string Out, Err; }
+
+        /// <summary>Runs a program directly and captures its exit code and both output streams.</summary>
+        internal static ProcessResult RunProcess(string exe, string args, int timeoutMs, Encoding outputEncoding,
+            IDictionary<string, string> environment = null, bool captureError = true)
+        {
             try
             {
                 var psi = new ProcessStartInfo(exe, args)
@@ -283,16 +292,20 @@ namespace AIMeter
                     RedirectStandardOutput = true, RedirectStandardError = true,
                 };
                 if (outputEncoding != null) psi.StandardOutputEncoding = outputEncoding;
+                if (environment != null)
+                    foreach (var variable in environment) psi.EnvironmentVariables[variable.Key] = variable.Value;
                 using (var p = Process.Start(psi))
                 {
                     var outTask = p.StandardOutput.ReadToEndAsync();
-                    p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { } return null; }
-                    return outTask.Result;
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { } return new ProcessResult(); }
+                    return new ProcessResult { Started = true, Exit = p.ExitCode, Out = outTask.Result,
+                        Err = captureError ? errTask.Result : null };
                 }
             }
-            catch (System.ComponentModel.Win32Exception) { return null; }
-            catch (InvalidOperationException) { return null; }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { }
+            return new ProcessResult();
         }
     }
 

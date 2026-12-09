@@ -212,6 +212,9 @@ namespace AIMeter
             Assert(BedrockProvider.ValidRegion("us-east-1") && BedrockProvider.ValidRegion("eu-north-1") && BedrockProvider.ValidRegion("us-gov-west-1"), "A normal region was rejected.");
             Assert(!BedrockProvider.ValidRegion("us-east-1 --profile x") && !BedrockProvider.ValidRegion("") && !BedrockProvider.ValidRegion("US-EAST-1") && !BedrockProvider.ValidRegion(null), "An unsafe region was accepted.");
             Assert(BedrockProvider.Quote("a\"b") == "\"a\\\"b\"", "Quoting is wrong: " + BedrockProvider.Quote("a\"b"));
+            Assert(!BedrockProvider.RunAws("aws.exe", "--version", 1000).Started, "A relative executable path was accepted.");
+            Assert(!BedrockProvider.RunAws(Path.Combine(Environment.SystemDirectory, "where.exe"), "", 1000).Started,
+                "The Bedrock runner accepted an executable other than aws.exe.");
             var s = new Settings { AwsBedrockProfile = " bad;profile ", AwsBedrockRegion = "us-east-1;--x" };
             Assert(BedrockProvider.ProfileOf(s) == null && BedrockProvider.RegionOf(s) == null, "Invalid settings values were passed through.");
             s.AwsBedrockProfile = " example-profile "; s.AwsBedrockRegion = " eu-north-1 ";
@@ -283,10 +286,10 @@ namespace AIMeter
                 {
                     billingCalls++;
                     Assert(args.Contains("--time-period") && !args.Contains("--start "), "Invalid Cost Explorer time options.");
-                    return new BedrockProvider.RunResult { Started = true, Exit = 0, Out = "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"2.5\",\"Unit\":\"USD\"}},\"Estimated\":true}]}" };
+                    return new Probe.ProcessResult { Started = true, Exit = 0, Out = "{\"ResultsByTime\":[{\"Total\":{\"UnblendedCost\":{\"Amount\":\"2.5\",\"Unit\":\"USD\"}},\"Estimated\":true}]}" };
                 }
                 metricCalls++;
-                return new BedrockProvider.RunResult { Started = true, Exit = 0, Out = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new string[0], new double[0])).ToArray()) };
+                return new Probe.ProcessResult { Started = true, Exit = 0, Out = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new string[0], new double[0])).ToArray()) };
             };
             var probe = new Probe(settings) { AllowNetwork = true };
             var state = provider.Collect(probe);
@@ -322,14 +325,14 @@ namespace AIMeter
             var provider = MockProvider();
             string now = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             string answer = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new[] { now }, new double[] { 10 })).ToArray());
-            provider.Execute = (exe, args, timeout) => new BedrockProvider.RunResult { Started = true, Exit = 0, Out = answer };
+            provider.Execute = (exe, args, timeout) => new Probe.ProcessResult { Started = true, Exit = 0, Out = answer };
             var probe = new Probe(settings) { AllowNetwork = true };
             var good = provider.Collect(probe);
             Assert(good.Usage != null && good.Usage.Source == "live", "Initial complete reading missing.");
             answer = answer.Replace("Complete", "PartialData");
             provider.InvalidateNetwork(); var partial = provider.Collect(probe);
             Assert(partial.Usage.Source == "cache" && partial.Notice.Contains("incomplete"), "Incomplete metrics replaced/relabeled a complete reading.");
-            provider.Execute = (exe, args, timeout) => new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
+            provider.Execute = (exe, args, timeout) => new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
             provider.InvalidateNetwork(); var failed = provider.Collect(probe);
             Assert(failed.Usage.Source == "cache" && failed.Notice.Contains("cloudwatch:GetMetricData"), "Permission error lost the cached reading or its notice.");
             settings.AwsBedrockRegion = "eu-north-1";
@@ -341,10 +344,10 @@ namespace AIMeter
         {
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "billing-failure-test", AwsBedrockRegion = "us-east-1", AwsBedrockSpendEnabled = true };
             int billingCalls = 0;
-            Func<string, string, int, BedrockProvider.RunResult> run = (exe, args, timeout) =>
+            Func<string, string, int, Probe.ProcessResult> run = (exe, args, timeout) =>
             {
                 if (args.StartsWith("ce ")) billingCalls++;
-                return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" };
+                return new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied" };
             };
             var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe", Execute = run };
             var probe = new Probe(settings) { AllowNetwork = true };
@@ -367,7 +370,8 @@ namespace AIMeter
             string call = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"stream\",\"requestParameters\":{\"modelId\":\"global.amazon.ergo-1.0\"}");
             string completion = TrailEvent("ConverseStream", "AwsServiceEvent", "\"serviceEventDetails\":{\"parentRequestId\":\"stream\","
                 + "\"AdditionalEventData\":{\"additionalEntries\":{\"inputTokens\":42,\"outputTokens\":18}}}");
-            string withoutTokens = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"unavailable\",\"responseElements\":null");
+            string withoutTokens = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"unavailable\","
+                + "\"responseElements\":{\"usage\":{\"inputTokens\":1.5,\"outputTokens\":10}}");
             string rejected = TrailEvent("ConverseStream", "AwsApiCall", "\"requestID\":\"failed\",\"errorCode\":\"ThrottlingException\"");
             string unrelated = TrailEvent("ListFoundationModels", "AwsApiCall", "\"requestID\":\"list\"");
             int calls = 0;
@@ -375,13 +379,13 @@ namespace AIMeter
             provider.Execute = (exe, args, timeout) =>
             {
                 calls++;
-                if (calls == 1) return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
+                if (calls == 1) return new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
                 Assert(args.StartsWith("cloudtrail lookup-events ") && args.Contains("--no-paginate")
                     && args.Contains("--profile \"example\"") && args.Contains("--region \"us-west-2\""), "CloudTrail query lost its scope.");
-                if (calls == 2) return new BedrockProvider.RunResult { Started = true, Out =
+                if (calls == 2) return new Probe.ProcessResult { Started = true, Out =
                     "{\"Events\":[" + completion + "," + call + "],\"NextToken\":\"second\"}" };
                 Assert(calls == 3 && args.Contains("--next-token=\"second\""), "CloudTrail did not advance to the next page.");
-                return new BedrockProvider.RunResult { Started = true, Out =
+                return new Probe.ProcessResult { Started = true, Out =
                     "{\"Events\":[" + string.Join(",", call, completion, withoutTokens, rejected, unrelated) + "]}" };
             };
             var settings = new Settings { AwsBedrockProfile = "example", AwsBedrockRegion = "us-west-2" };
@@ -389,7 +393,7 @@ namespace AIMeter
             Assert(state.Notice.Contains("CloudTrail") && state.Usage.Source == "live", "Fallback usage or source missing.");
             var windows = state.Usage.Windows;
             Assert(windows[0].Amount == 2 && windows[1].Amount == 2, "CloudTrail duplicated calls or counted an unrelated or rejected request.");
-            Assert(windows[2].Amount == null && windows[2].RightText.Contains("42"), "Missing input tokens were presented as a complete sum.");
+            Assert(windows[2].Amount == null && windows[2].RightText.Contains("42"), "Fractional token counts were treated as valid.");
             Assert(windows[5].Amount == null && windows[5].RightText.Contains("18"), "The matching completion's output was missing or doubled.");
             Assert(windows[6].Amount.HasValue && Math.Abs(windows[6].Amount.Value - 0.000096) < 0.000000001,
                 "The estimate should reuse the joined, deduplicated CloudTrail events.");
@@ -404,9 +408,9 @@ namespace AIMeter
             provider.Execute = (exe, args, timeout) =>
             {
                 if (args.StartsWith("cloudwatch "))
-                    return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" };
-                if (args.Contains("--next-token")) return new BedrockProvider.RunResult { Started = true, Exit = 1 };
-                return new BedrockProvider.RunResult { Started = true, Out = "{\"Events\":[" + call + "]"
+                    return new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied" };
+                if (args.Contains("--next-token")) return new Probe.ProcessResult { Started = true, Exit = 1 };
+                return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + call + "]"
                     + (failSecondPage ? ",\"NextToken\":\"second\"" : "") + "}" };
             };
             var good = provider.Collect(probe);
@@ -422,7 +426,7 @@ namespace AIMeter
                 provider.Execute = (exe, args, timeout) =>
                 {
                     Assert(args.StartsWith("cloudwatch "), "Missing credentials tried CloudTrail.");
-                    return new BedrockProvider.RunResult { Started = true, Exit = 1, Err = error };
+                    return new Probe.ProcessResult { Started = true, Exit = 1, Err = error };
                 };
                 provider.InvalidateNetwork();
                 Assert(provider.Collect(probe).Notice.Contains("could not sign in"), "Missing credentials did not show a sign-in notice.");
@@ -434,7 +438,7 @@ namespace AIMeter
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "invalid profile", AwsBedrockRegion = "us-east-1" };
             int calls = 0;
             var provider = MockProvider();
-            provider.Execute = (exe, args, timeout) => { calls++; return new BedrockProvider.RunResult(); };
+            provider.Execute = (exe, args, timeout) => { calls++; return new Probe.ProcessResult(); };
             var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
             Assert(calls == 0 && state.Notice != null && state.Usage == null, "Invalid profile silently selected the default account.");
         }
@@ -489,11 +493,11 @@ namespace AIMeter
             bool denied = false;
             provider.Execute = (exe, args, timeout) =>
             {
-                if (args.StartsWith("cloudwatch ")) return new BedrockProvider.RunResult { Started = true, Out = metrics };
+                if (args.StartsWith("cloudwatch ")) return new Probe.ProcessResult { Started = true, Out = metrics };
                 Assert(args.StartsWith("cloudtrail "), "The token estimate unexpectedly queried billing.");
                 trailCalls++;
-                return denied ? new BedrockProvider.RunResult { Started = true, Exit = 1, Err = "AccessDenied" }
-                    : new BedrockProvider.RunResult { Started = true, Out = events };
+                return denied ? new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied" }
+                    : new Probe.ProcessResult { Started = true, Out = events };
             };
             var state = provider.Collect(probe);
             var estimate = state.Usage.Windows.Last();
@@ -526,9 +530,9 @@ namespace AIMeter
             provider.Execute = (exe, args, timeout) =>
             {
                 if (args.StartsWith("cloudwatch "))
-                    return timedOut ? new BedrockProvider.RunResult() : new BedrockProvider.RunResult { Started = true, Out = emptyMetrics };
+                    return timedOut ? new Probe.ProcessResult() : new Probe.ProcessResult { Started = true, Out = emptyMetrics };
                 Assert(!timedOut && args.StartsWith("cloudtrail "), "A CloudWatch timeout tried another request.");
-                return new BedrockProvider.RunResult { Started = true, Out = "{\"Events\":[" + invocation + "]}" };
+                return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + invocation + "]}" };
             };
             var first = provider.Collect(probe).Usage;
             Assert(first != null && first.Source == "live" && first.Windows.Single().Amount == 4,
