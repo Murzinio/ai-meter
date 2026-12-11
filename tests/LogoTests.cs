@@ -17,6 +17,7 @@ namespace AIMeter
             test("Without installed apps every service shows a readable logo or monogram", NoInstalledApps);
             test("An unknown service gets its own initial, not another app's icon", UnknownService);
             test("Without the apps, Copilot, ChatGPT, Grok and Modal show their bundled official logos and Claude its initial", BundledLogos);
+            test("Built-in brand colours stay readable against the bar track and pick contrasting monogram letters", BrandContrast);
         }
 
         private static void BundledLogos()
@@ -113,6 +114,67 @@ namespace AIMeter
             int opaque = 0;
             for (int i = 3; i < pixels.Length; i += 4) if (pixels[i] > 0) opaque++;
             Assert(opaque >= 128, "The " + where + " logo is almost empty when drawn (" + opaque + " of 256 pixels).");
+        }
+
+        private static void BrandContrast()
+        {
+            ClearCache();
+            Ui.NoInstalledApps = true;
+            try
+            {
+                foreach (bool dark in new[] { true, false })
+                {
+                    var pal = Theme.BuildPalette(dark);
+                    // Effective track colour: Flyout -> Card -> Track composite.
+                    Color trackBg = Blend(Blend(((SolidColorBrush)pal["Flyout"]).Color, ((SolidColorBrush)pal["Card"]).Color), ((SolidColorBrush)pal["Track"]).Color);
+                    foreach (string id in new[] { "claude", "openai", "copilot", "antigravity", "grok", "modal" })
+                    {
+                        var brush = pal[Ui.BrandBrush(id)] as SolidColorBrush;
+                        Assert(brush != null, "Missing brand brush for " + id);
+                        double ratio = Theme.ContrastRatio(brush.Color, trackBg);
+                        Assert(ratio >= 2.0, "Low track contrast for " + id + (dark ? " (dark)" : " (light)") + ": " + ratio.ToString("0.00"));
+                    }
+                    // Verify resolved Border.Background (including opposite palette vs Theme.Dark) on monogram badges.
+                    AssertMonogramContrast("grok", dark, 4.5);
+                    AssertMonogramContrast("modal", dark, 4.5);
+                    AssertMonogramContrast("claude", dark, 4.0);
+                    foreach (var d in Definitions.All)
+                        if (Ui.Logo(d.Id, 16, dark) is Border) AssertMonogramContrast(d.Id, dark, 3.0);
+                    // Default JSON definition colour (#A9ACF5 dark / #5B5FC7 light) also flips foreground cleanly.
+                    Assert(Theme.IsLight(0xFFA9ACF5) && !Theme.IsLight(0xFF5B5FC7), "Default definition colour contrast selection was wrong.");
+                }
+            }
+            finally
+            {
+                Ui.NoInstalledApps = false;
+                ClearCache();
+            }
+        }
+
+        private static void AssertMonogramContrast(string id, bool dark, double minRatio)
+        {
+            var host = new Border();
+            host.Resources.MergedDictionaries.Add(Theme.BuildPalette(dark));
+            var badge = Ui.Logo(id, 16, dark) as Border;
+            Assert(badge != null, "Expected a monogram badge for " + id);
+            host.Child = badge;
+            host.Measure(new Size(16, 16));
+            host.Arrange(new Rect(0, 0, 16, 16));
+            var text = badge.Child as TextBlock;
+            var fg = text == null ? null : text.Foreground as SolidColorBrush;
+            var bg = badge.Background as SolidColorBrush;
+            Assert(fg != null && bg != null, "Missing resolved monogram colours for " + id);
+            double ratio = Theme.ContrastRatio(fg.Color, bg.Color);
+            Assert(ratio >= minRatio, "Low monogram contrast for " + id + (dark ? " (dark)" : " (light)") + ": " + ratio.ToString("0.00"));
+        }
+
+        private static Color Blend(Color under, Color over)
+        {
+            double a = over.A / 255.0;
+            return Color.FromRgb(
+                (byte)Math.Round(over.R * a + under.R * (1 - a)),
+                (byte)Math.Round(over.G * a + under.G * (1 - a)),
+                (byte)Math.Round(over.B * a + under.B * (1 - a)));
         }
 
         private static void ClearCache()
