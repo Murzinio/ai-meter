@@ -288,6 +288,7 @@ namespace AIMeter
         public int Slots;          // Configured slot capacity; zero means unknown.
         public int Port;           // Port of the process that holds the model; zero means unknown.
         public string File;        // The model file as its server names it, when known.
+        public string MonitoringNotice;
         public string Build;       // The build string of a llama-server interface that is awake: it names the engine behind it.
         public string Makes;       // "image", "audio" or "video" when the server states that is what the model gives; null for text or unknown.
         /// <summary>
@@ -355,7 +356,7 @@ namespace AIMeter
                     {
                         sb.Append(m.Key).Append(m.Vram >> 26).Append(m.Ram >> 26).Append(m.Swapped >> 26).Append(m.FileSize >> 26).Append(m.Makes).Append(m.Segments == null ? "" : m.Segments.Signature).Append(m.Context);
                         sb.Append('|').Append(m.ContextUsed > 0 ? 1 + (m.ContextUsed >> 10) : 0);
-                        sb.Append('|').Append(m.Detail).Append('|').Append(m.Slots).Append('|').Append(m.Busy);
+                        sb.Append('|').Append(m.Detail).Append('|').Append(m.MonitoringNotice).Append('|').Append(m.Slots).Append('|').Append(m.Busy);
                         foreach (var s in m.Sessions) sb.Append(s.Title).Append(s.Status);
                     }
             }

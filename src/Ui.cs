@@ -387,6 +387,7 @@ namespace AIMeter
         public static List<string> SegmentLines(LocalModel m)
         {
             var lines = new List<string>();
+            if (m.MonitoringNotice != null) lines.Add(m.MonitoringNotice);
             var s = m.Segments;
             if (s == null) return lines;
             var experts = new List<string>();

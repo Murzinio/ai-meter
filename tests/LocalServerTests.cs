@@ -97,11 +97,12 @@ namespace AIMeter
             using (var server = new Routes(new Dictionary<string, string> { { "/props", LlamaProps }, { "/metrics", LlamaMetrics }, { "/slots", LlamaSlots } }))
             {
                 var m = provider.LlamaCpp(server.Port);
+                Assert(m.MonitoringNotice == null, "A configured server should have no metrics notice.");
                 Assert(m.Name == "tiny" && m.Context == 128 && m.Slots == 4, "Configured context and slot capacity should come from /props.");
-                Assert(m.Busy == 2 && m.ContextUsed == 100 && m.Segments.TokensPerSecond == 42.5, "Slots mode should report context from the fullest active slot.");
+                Assert(m.Busy == 2 && m.ContextUsed == 100 && Math.Abs(m.Segments.TokensPerSecond - 42.5) < 0.001, "Slots mode should report context from the fullest active slot.");
                 settings.LocalPassiveMonitoring = true;
                 var passive = provider.LlamaCpp(server.Port);
-                Assert(passive.Busy == 2 && passive.ContextUsed == 0 && passive.Segments.TokensPerSecond == 42.5, "Passive mode should report activity and speed.");
+                Assert(passive.Busy == 2 && passive.ContextUsed == 0 && Math.Abs(passive.Segments.TokensPerSecond - 42.5) < 0.001, "Passive mode should report activity and speed.");
                 Assert(Json.Deserialize<Settings>(Json.Serialize(settings)).LocalPassiveMonitoring, "Passive mode should survive a settings round trip.");
                 server.AssertAsked("/props", "/metrics", "/slots", "/props", "/metrics");
             }
@@ -145,7 +146,14 @@ namespace AIMeter
                 {
                     var m = provider.LlamaCpp(server.Port);
                     Assert(m.Busy == null && m.ContextUsed == 0 && m.Slots == 4, "Activity should be unknown while slot capacity is available.");
-                    if (props.Contains("\"is_sleeping\":true")) Assert(m.Detail == L.T("sleeping"), "The model's sleep state should come from /props.");
+                    if (props.Contains("\"is_sleeping\":true"))
+                        Assert(m.Detail == L.T("sleeping") && m.MonitoringNotice == null, "Sleeping models should show their state without a setup notice.");
+                    else
+                    {
+                        string notice = Ui.SegmentLines(m).Single();
+                        Assert(notice.Contains("--metrics") && notice.Contains("b10519"), "The card should explain how to enable activity and context.");
+                        Assert(notice.Contains("b10518-abcdef0") == props.Contains("b10518-abcdef0"), "Only older builds should be named in the notice.");
+                    }
                     server.AssertAsked("/props");
                 }
         }
@@ -159,6 +167,7 @@ namespace AIMeter
             using (var server = new Routes(new Dictionary<string, string> { { "/props", noEndpoints }, { "/slots", LlamaSlots } }))
             {
                 var m = provider.LlamaCpp(server.Port);
+                Assert(m.MonitoringNotice == null, "Servers predating idle sleep need no metrics notice.");
                 Assert(m.Busy == 2 && m.ContextUsed == 100 && m.Slots == 4, "A server that cannot sleep should report activity and context from /slots.");
                 server.AssertAsked("/props", "/slots");
             }
@@ -223,7 +232,7 @@ namespace AIMeter
                         probe.Procs[(uint)process.Id] = "llama-server.exe";
                         var provider = new LocalProvider(Settings.Current);
                         var model = provider.Collect(probe).Models.Single(m => m.Port == server.Port);
-                        Assert(sample.Metrics ? model.Busy == 2 && model.Segments.TokensPerSecond == 42.5
+                        Assert(sample.Metrics ? model.Busy == 2 && Math.Abs(model.Segments.TokensPerSecond - 42.5) < 0.001
                             : model.Busy == null && model.Segments == null, "The collection did not respect metric availability.");
                         string[] refresh = sample.Metrics ? new[] { "/props", "/metrics" } : new[] { "/props" };
                         provider.Collect(probe);
@@ -338,7 +347,9 @@ namespace AIMeter
                 foreach (var lang in new[] { "it", "es", "fr", "de", "pt" })
                 {
                     L.Init(lang);
-                    foreach (var key in new[] { "OpenAI-compatible", "images" }) Assert(L.T(key) != key, "Missing translation for " + lang + ": " + key);
+                    foreach (var key in new[] { "OpenAI-compatible", "images",
+                        "To see activity and context usage, start llama-server b10519 or later with --metrics.",
+                        "Running build: {0}." }) Assert(L.T(key) != key, "Missing translation for " + lang + ": " + key);
                 }
             }
             finally { L.Init("en"); }

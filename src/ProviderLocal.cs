@@ -445,12 +445,20 @@ namespace AIMeter
             };
             // is_sleeping arrived with idle sleep (b7492): a server without it has no idle timer for /slots to reset.
             bool canSleep = sleepState != null;
-            if (Equals(JPath.Get(props, "endpoint_metrics"), true) && PassiveLlamaMetrics(m.Build, canSleep))
+            int? build = LlamaBuildNumber(m.Build);
+            // Idle sleep arrived in b7492 (#18228); b10519 (#27376) made metrics sleep-safe again.
+            bool safeMetrics = build >= 10519 || (build < 7492 && !canSleep);
+            if (Equals(JPath.Get(props, "endpoint_metrics"), true) && safeMetrics)
             {
                 string metrics = GetText(port, "/metrics" + query);
                 m.Busy = LlamaRequests(metrics);
                 double? speed = Metric(metrics, "llamacpp:predicted_tokens_seconds");
                 if (speed > 0) m.Segments = new ModelSegments { TokensPerSecond = speed.Value };
+            }
+            else if (canSleep && !sleeping && !NInferEngine.Is(m.Build))
+            {
+                m.MonitoringNotice = L.T("To see activity and context usage, start llama-server b10519 or later with --metrics.");
+                if (build < 10519) m.MonitoringNotice += " " + L.F("Running build: {0}.", m.Build);
             }
             if (S.LocalPassiveMonitoring) return m;
             object slotsEndpoint = JPath.Get(props, "endpoint_slots");
@@ -485,14 +493,13 @@ namespace AIMeter
             }
         }
 
-        private static bool PassiveLlamaMetrics(string build, bool reportsSleep)
+        private static int? LlamaBuildNumber(string build)
         {
-            if (build == null) return false;
+            if (build == null) return null;
             var match = Regex.Match(build, @"\Ab([1-9][0-9]*)(?:-[0-9a-f]+)?\z", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
             int number;
-            if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out number)) return false;
-            // Idle sleep arrived in b7492 (#18228); b10519 (#27376) made metrics sleep-safe again.
-            return number >= 10519 || (number < 7492 && !reportsSleep);
+            if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out number)) return null;
+            return number;
         }
 
         private static int? LlamaRequests(string metrics)
