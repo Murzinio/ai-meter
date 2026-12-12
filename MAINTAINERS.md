@@ -18,7 +18,7 @@
 
 Beyond the guidelines in [CONTRIBUTING.md](CONTRIBUTING.md):
 
-- **Privacy.** Network requests go only to each service's own usage endpoint, and only for services the user turned on. Local requests go to `127.0.0.1` and never load a model. No telemetry.
+- **Privacy.** Usage requests go only to the enabled service's own endpoint. Check sign-in, model catalogues, public metadata, updates and optional downloads against the [documented connections](README.md#network-connections-and-local-data). Local requests go to `127.0.0.1` and must never load a model. Check that polling lets idle models sleep. No telemetry.
 - **Performance.** No tight polling and no timers under a second. Command-line tools and databases are read no more often than the data changes. A slow or hung service must not hold up the other cards.
 - **Logos and brands.** A logo is bundled only when its owner publishes it to identify the service, it is used only for that, and it is attributed in [NOTICE](NOTICE). Otherwise the card shows a monogram.
 - **Code quality.** C# 5, no new dependencies, the style of the surrounding code, tests for new behaviour, and translations for every new string.

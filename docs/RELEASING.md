@@ -33,7 +33,7 @@ The release appears under *Releases* marked **Pre-release**. Increment `N` for e
 ## Cut a stable release
 
 1. In `src/AssemblyInfo.cs` remove the suffix: all three versions say `0.9.0` (`0.9.0.0` for the first two).
-2. Update `RELEASE_NOTES.md` and the *What changed* section of the README, commit.
+2. Update `RELEASE_NOTES.md` with the changes since the previous release. Revise any affected README sections, including setup and privacy, then commit.
 3. Tag and push `v0.9.0`.
 
 The release becomes **Latest**. Within a day, zip and script users with the update check on see a notice linking to it, and beta users see that the stable version supersedes their beta.
