@@ -82,6 +82,7 @@ namespace AIMeter
             FreeTierTests.Register(Test);
             HermesTests.Register(Test);
             VibeTests.Register(Test);
+            OpenCodeTests.Register(Test);
             HardeningTests.Register(Test);
             GrokTests.Register(Test);
             ModalTests.Register(Test);

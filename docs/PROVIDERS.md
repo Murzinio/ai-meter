@@ -132,3 +132,4 @@ A path picks a value from the JSON answer: `data.usage`, `items[0].name`, `items
 - The endpoint is documented by the service, or used by its official app, and returns only the user's own usage.
 - The definition works with the raw answer saved in `%APPDATA%\AIMeter\<id>-usage-raw.json`.
 - No secrets in the file; the service is added to the network list in the README's privacy policy.
+- If the service ships a CLI or app that keeps local session files, a session reader goes with the definition: extend `src/CodingAgents.cs` for a terminal coding agent, or read them in the provider's own C# file as Claude, Codex and Grok do, and name the agent in the README's *Coding agents* paragraph so its active sessions appear on the card. A pure API service with no local client has nothing to detect.

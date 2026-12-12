@@ -1,5 +1,16 @@
-# The maintainer reviews every change; build, release and security files first of all.
-*                       @dichiara19
+# Code owners: see MAINTAINERS.md. For the code either maintainer's review counts.
+# The last matching pattern wins, so the owner-only paths stay below the catch-all.
+*                       @dichiara19 @Murzinio
+
+# CI, build, releases and the Microsoft Store: the owner only.
 /.github/               @dichiara19
 /build.ps1              @dichiara19
 /AIMeter.ps1            @dichiara19
+/docs/RELEASING.md      @dichiara19
+/docs/STORE.md          @dichiara19
+
+# Project governance and legal files: the owner only.
+/MAINTAINERS.md         @dichiara19
+/LICENSE                @dichiara19
+/TRADEMARKS.md          @dichiara19
+/SECURITY.md            @dichiara19
