@@ -34,7 +34,14 @@ Antigravity CLI is listed when `~/.gemini/antigravity-cli` exists. Gemini CLI ha
 
 Claude Code, Codex, Antigravity CLI and Hermes can add AI Meter with their own `mcp add` command. Under **Command line** in **Settings → MCP → Connected apps**, the **Windows** and **WSL** buttons copy the command with your paths filled in. Paste it into the matching terminal, then restart the CLI.
 
-AI Meter writes the relay at every start, so the path in the command exists as soon as AI Meter has run once. In the examples below, replace `<you>` with your Windows user name.
+Run AI Meter once to create the relay. The examples below use the GitHub build's default relay path. Replace `<you>` with your Windows profile folder name. For the **Microsoft Store build**, replace the entire path after `-File` with the Store path, even in a WSL terminal.
+
+| Build | Windows path passed to `-File` |
+|---|---|
+| GitHub | `C:\Users\<you>\AppData\Roaming\AIMeter\mcp.ps1` |
+| Microsoft Store | `C:\Users\<you>\.aimeter\mcp.ps1` |
+
+If your profile or roaming folder is elsewhere, use the commands copied from Settings.
 
 **Windows (PowerShell)**
 
@@ -65,7 +72,7 @@ Each command needs the right argument order:
 Check the connection with `claude mcp list`, `codex mcp get ai-meter`, `agy mcp list` or `hermes mcp test ai-meter`. Remove it with `claude mcp remove --scope user ai-meter`, `codex mcp remove ai-meter`, `agy mcp remove ai-meter` or `hermes mcp remove ai-meter`.
 
 Other apps:
-- **Visual Studio Code** has its own command. From `cmd`, run `code --add-mcp "{\"name\":\"ai-meter\",\"type\":\"stdio\",\"command\":\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\",\"args\":[\"-NoProfile\",\"-NonInteractive\",\"-ExecutionPolicy\",\"Bypass\",\"-File\",\"C:\\Users\\<you>\\AppData\\Roaming\\AIMeter\\mcp.ps1\"]}"`. The switch in Settings is simpler.
+- **Visual Studio Code** has its own command. From `cmd`, run `code --add-mcp "{\"name\":\"ai-meter\",\"type\":\"stdio\",\"command\":\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\",\"args\":[\"-NoProfile\",\"-NonInteractive\",\"-ExecutionPolicy\",\"Bypass\",\"-File\",\"C:\\Users\\<you>\\AppData\\Roaming\\AIMeter\\mcp.ps1\"]}"`. For the Store build, use `C:\\Users\\<you>\\.aimeter\\mcp.ps1` in the JSON. The switch in Settings is simpler.
 - **OpenCode** asks its questions interactively (`opencode mcp add`).
 - **Pi** and **Cursor** have no command. Use the switch in Settings for these.
 
@@ -75,7 +82,7 @@ Other apps:
 AI app ──stdio──▶ powershell.exe -File mcp.ps1 ──named pipe──▶ AI Meter (McpServer)
 ```
 
-- **The relay.** Apps start `mcp.ps1`, a short PowerShell relay that AI Meter writes to `%APPDATA%\AIMeter`. It is not in the installation folder, so updates do not break connected apps.
+- **The relay.** At startup AI Meter writes `mcp.ps1` to `%APPDATA%\AIMeter` (GitHub) or `%USERPROFILE%\.aimeter` (Microsoft Store). Both paths are outside the installation folder so connected apps can keep using the relay after updates.
   - It connects to the pipe `\\.\pipe\AIMeter.Mcp.<user>`, which only your Windows user can open.
   - If AI Meter is not running, the relay starts it.
   - Then it forwards one JSON-RPC message per line.
@@ -96,7 +103,9 @@ AI app ──stdio──▶ powershell.exe -File mcp.ps1 ──named pipe──�
 | `claim_capacity`, `renew_capacity`, `release_capacity` | Cooperative capacity leases on a candidate's pool, with the budget of a free tier. These are the only tools that change anything: AI Meter's own lease book. See below |
 | `suggest_service` | Services ordered by the room left in their tightest limit, with their number of free models |
 
-All tools except `list_local_models` and `suggest_service` accept an optional `service` (`claude`, `openai`, `copilot`, `openrouter`…).
+- `get_limits`, `list_sessions`, `list_free_models`, `get_spend` and `list_candidates` accept an optional `service` filter such as `claude`, `openai`, `copilot` or `openrouter`.
+- `describe_dispatch` and `claim_capacity` require the candidate's `service`, `model` and `runtime`. `renew_capacity` and `release_capacity` take the `lease_id` returned by `claim_capacity`.
+- `list_local_models` and `suggest_service` have no service filter.
 
 In `get_limits`, a model's own limit (such as `Week Fable`) sits inside the plan's limit of the same length (`Week`). `remaining_percent` is the room that can actually be used, so when the plan's limit has less room it is that one, and `used_percent` and `remaining_percent` do not add up to 100. The limit then carries `capped_by` with the name of the limit that decided.
 
@@ -397,15 +406,15 @@ The Windows build is x64; on Windows on ARM it runs under emulation.
 
 **Who installs it.** Only the user, with the buttons in Settings › MCP › Delegation agent, which also remove each copy. No MCP tool installs, updates or removes anything, and none returns a key. A coordinator that finds a copy missing tells the user where to set it up (`runtimes.managed[].set_up_in`) and does not try to.
 - AI Meter downloads the pinned release from `github.com` (GitHub redirects to its release storage host), checks it against a SHA-256 kept in its own sources and discards any other file. The archive is hashed through one file handle held without sharing, with a new file and a new staging folder for each attempt; leftovers of earlier attempts are deleted and never promoted. A newer Pi is adopted only by a new AI Meter version, after the dispatch of both copies is verified.
-- The copy on Windows is unpacked to `managed\pi\<version>` under `%LOCALAPPDATA%\AIMeter` for the GitHub build: the local part of the profile, which stays on this PC, where `%APPDATA%` can be copied to a server and to other PCs with a roaming profile, and the key file is plain text. The Microsoft Store build uses `%USERPROFILE%\.aimeter`, because a packaged app's AppData is private to the package. It is outside `PATH`, and nothing else on the PC is changed.
-- **Inside WSL**, the archive is downloaded and checked on Windows, then the verified bytes are fed to the distribution's own `tar` through `wsl.exe`, which unpacks them with the files' permissions into a new staging folder; a rename promotes it. This is the one case in which AI Meter starts a program inside WSL, and only during an installation the user asked for (it makes the configuration folder private with `chmod` first); no MCP call and no task does it. The distribution must be running: AI Meter never starts WSL, and says so.
+- The copy on Windows is unpacked to `managed\pi\<version>` under `%LOCALAPPDATA%\AIMeter` for the GitHub build: the local part of the profile, which stays on this PC, where `%APPDATA%` can be copied to a server and to other PCs with a roaming profile, and the key file is plain text. The Microsoft Store build does not yet offer managed Pi. Its designated folder is `%USERPROFILE%\.aimeter` because packaged AppData is private to the app. It is outside `PATH`, and nothing else on the PC is changed.
+- **Inside WSL**, installation requires a running distribution and an explicit request in Settings. AI Meter downloads and verifies the archive on Windows. Through `wsl.exe` it runs `chmod` to make the configuration folder private, then feeds the verified bytes to `tar` in a new staging folder. A rename promotes the unpacked files with their permissions intact. No MCP call or delegated task installs Pi.
 
 **Its own configuration and keys.**
 - Each copy runs with its own folder, `config` next to the program, passed as `PI_CODING_AGENT_DIR` (the `{config}` placeholder of its definition). It never reads or writes the user's `~/.pi`. Inside WSL the folder has mode 700, so other Linux users cannot read the keys.
 - The user chooses once, in Settings, the services whose key is copied; the choice applies to every installed and reachable copy, each of which gets its own `config\auth.json` and `keys-revision`, under the rules below. Only services Pi has a built-in provider for can be ticked (the `providers` list of the definition). The file is plain text, as in any Pi installation, where AI Meter's own key store is encrypted for the Windows user. Unticking the service, removing the key in AI Meter or removing the copy deletes it from there.
 - While WSL is not running the copy inside it is not offered and its files are left as they are. Through a WSL share a file cannot be replaced in one step (seen live on 2026-11-24), so there AI Meter copies the new content over the old, and a reader may see it half written for an instant: the revision rule below makes the plugin withhold output on anything it cannot read.
 - No MCP tool returns a key. `describe_dispatch` gives the path of the configuration folder, which is not a secret.
-- A service is offered through the copy only while it is ticked in Settings: a key still in the file after a failed deletion gives no access. The key file, and a half-written `auth.json.new`, are deleted when nothing is ticked, when the copy is not installed, and at every start of AI Meter; removing the copy deletes the key files first.
+- AI Meter offers a service through a copy only while it is ticked in Settings. At startup it checks each reachable copy against the current choices. It removes `auth.json` if the copy is missing or no entries remain, and clears any unfinished `auth.json.new`. Removing a copy deletes its key files first. If deletion fails, a key can remain readable on disk even though AI Meter no longer offers the service.
 - Only a plain key is copied. Pi reads a value that starts with `!` as a command to run and one that names an environment variable as a reference, and fills in `${NAME}` inside a value too, so a value starting with `!`, with a `$` anywhere, with white space or a control character, or shorter than eight characters is not copied and its service cannot be ticked. A key in the file that is no longer the one AI Meter has (changed or removed since) gives no access either.
 - Both copies start with `environment_policy: "no_credentials"`: the plugin gives them its own environment without the variables that hold keys, tokens or service addresses, so no credential of the coordinator's reaches Pi or the commands it runs. From a coordinator on Windows, the copy inside WSL starts through `wsl.exe` with a `PATH` of its own folder and the system folders and without the user's shell profile, so tools installed per user (a Node version manager, say) are not found by its commands.
 - Beside the key file, `config\keys-revision` holds a number that AI Meter raises twice at every change of the key file: to an odd number before it touches the file, to the next even one when the change is complete. A plugin reads the keys before and after a task to remove them from what it returns, and keeps the task's output only if the number was even at the start and is the same, or greater by two, at the end; anything else means that a key may have come and gone unseen, or that a change was under way, and the plugin withholds the output. A change that follows an unfinished one takes the next odd number, so two changes are never counted as one. Removing the copy counts as a change too, and `keys-revision` is the one file removal leaves behind, so the number never goes back to a value an earlier task has seen.
@@ -549,11 +558,11 @@ An app that needs newer data asks for it:
 
 | Argument | Tools | Effect |
 |---|---|---|
-| `max_age_seconds` | `get_limits`, `get_spend`, `suggest_service`, `list_free_models` | Reads again only the services whose data is older than this. Preferred |
+| `max_age_seconds` | `get_limits`, `get_spend`, `suggest_service`, `list_candidates`, `list_free_models` | Reads again only the services whose data is older than this. Preferred |
 | `refresh` | the same tools | Reads every service again, except those read in the last minute |
 | `refresh` | `list_sessions`, `list_local_models` | Reads local sessions and servers again. No network requests |
 
-`list_free_models` reads the free-model lists. The other tools read the usage limits.
+`list_free_models` refreshes model lists. `get_limits`, `get_spend`, `suggest_service` and `list_candidates` refresh usage readings.
 
 A refresh:
 - goes only to the endpoints AI Meter already uses for each service you turned on;
@@ -584,5 +593,5 @@ Every result of the four network tools includes `freshness`, one entry per servi
 ## Limits
 
 - Without `refresh` or `max_age_seconds`, the data is as fresh as AI Meter's last reading (see [Fresh data](#fresh-data)).
-- In the Microsoft Store package the relay is written to `~/.aimeter`, because a packaged app's AppData is private to the package.
+- In the Microsoft Store package the relay is written to `%USERPROFILE%\.aimeter` on Windows, because a packaged app's AppData is private to the package.
 - For the same reason the Store package cannot create the configuration file of Claude Desktop or VS Code: open it once in the app (Claude Desktop: Settings → Developer → Edit Config; VS Code: *MCP: Open User Configuration*), then connect. A file that exists is edited as in the other builds.
