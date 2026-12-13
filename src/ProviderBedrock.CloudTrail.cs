@@ -9,17 +9,31 @@ namespace AIMeter
 {
     internal sealed partial class BedrockProvider
     {
-        private CloudTrailInvocations trailEstimate;
-        private string trailEstimateKey;
-        private DateTime trailReadThroughUtc;
-
-        private MetricTotals ReadCloudTrail(string exe, string profile, string region, DateTime now, bool forUsage, bool forEstimate)
+        // Only the background read touches the invocation index. The published reading carries scalar totals.
+        private sealed class TrailProgress
         {
+            private string key;
+            public CloudTrailInvocations Invocations;
+            public DateTime ReadThroughUtc;
+
+            public void SetScope(string scope)
+            {
+                if (key == scope) return;
+                key = scope;
+                Invocations = null;
+                ReadThroughUtc = DateTime.MinValue;
+            }
+        }
+
+        private static MetricTotals ReadCloudTrail(Reading reading, TrailProgress progress,
+            Func<string, string, int, Probe.ProcessResult> execute, string exe, string profile, string region, DateTime now, bool forUsage)
+        {
+            bool forEstimate = reading.EstimateKey != null;
             DateTime start = MonthStartUtc(now);
-            if (forEstimate && trailEstimate != null)
+            if (forEstimate && progress.Invocations != null)
             {
                 // Event history can lag. Revisit a short overlap and deduplicate by request ID.
-                DateTime overlap = trailReadThroughUtc.AddMinutes(-15);
+                DateTime overlap = progress.ReadThroughUtc.AddMinutes(-15);
                 if (overlap > start && overlap < now) start = overlap;
             }
             string args = "cloudtrail lookup-events --region " + Quote(region)
@@ -36,16 +50,16 @@ namespace AIMeter
                 var pageTimer = Stopwatch.StartNew();
                 int remainingMs = 45000 - (int)elapsed.ElapsedMilliseconds;
                 if (remainingMs <= 0) break;
-                var result = Execute(exe, args + (next == null ? "" : " --next-token=" + Quote(next)), remainingMs);
+                var result = execute(exe, args + (next == null ? "" : " --next-token=" + Quote(next)), remainingMs);
                 if (!result.Started || result.Exit != 0)
                 {
                     bool denied = AccessDenied(result.Err ?? "");
                     bool authFailed = AuthFailed(result.Err ?? "");
-                    if (forEstimate && (denied || authFailed)) cloudTrailCost = null;
+                    if (forEstimate && (denied || authFailed)) reading.CloudTrailCost = null;
                     if (forUsage && denied)
-                        trailNotice = L.T("Bedrock usage needs cloudwatch:GetMetricData or cloudtrail:LookupEvents");
+                        reading.TrailNotice = "Bedrock usage needs cloudwatch:GetMetricData or cloudtrail:LookupEvents";
                     else if (forUsage && authFailed)
-                        authError = true;
+                        reading.AuthError = true;
                     break;
                 }
                 if (!events.AddPage(result.Out, out next) || (next != null && !pageTokens.Add(next))) break;
@@ -53,11 +67,12 @@ namespace AIMeter
                 {
                     if (forEstimate)
                     {
-                        if (trailEstimate == null) trailEstimate = new CloudTrailInvocations(now);
-                        trailEstimate.Merge(events);
-                        trailReadThroughUtc = now;
-                        cloudTrailCost = trailEstimate.EstimatedCost;
-                        events = trailEstimate;
+                        if (progress.Invocations == null) progress.Invocations = new CloudTrailInvocations(now);
+                        progress.Invocations.Merge(events);
+                        progress.ReadThroughUtc = now;
+                        reading.TrailReadThroughUtc = now;
+                        reading.CloudTrailCost = progress.Invocations.EstimatedCost;
+                        events = progress.Invocations;
                     }
                     return forUsage ? events.Totals(now) : null;
                 }
@@ -66,8 +81,8 @@ namespace AIMeter
                 if (pauseMs > 0) Thread.Sleep(pauseMs);
             } while (true);
 
-            if (forUsage && trailNotice == null)
-                trailNotice = L.T("CloudTrail could not finish reading Bedrock event history");
+            if (forUsage && reading.TrailNotice == null)
+                reading.TrailNotice = "CloudTrail could not finish reading Bedrock event history";
             return null;
         }
 

@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -40,6 +42,7 @@ namespace AIMeter
             test("The opt-in CloudTrail estimate prices Ergo without OpenCode and leaves CloudWatch usage intact", CloudTrailEstimate);
             test("CloudTrail estimates roll forward, join delayed events, retry incomplete reads and reset by UTC month and region", IncrementalCloudTrailEstimate);
             test("CloudWatch timeouts skip extra network work and retain the prior CloudTrail estimate as cached", CloudWatchTimeout);
+            test("Bedrock keeps the last reading while refreshing and discards results for an old AWS region", BackgroundRefresh);
             test("Failed billing attempts are spaced across restarts", BillingFailures);
             test("Bad settings never fall back to another AWS account", InvalidSettingsFlow);
             test("Count rows are six NoBar windows with count units and compact right text", CountRows);
@@ -56,6 +59,20 @@ namespace AIMeter
         private static BedrockProvider MockProvider()
         {
             return new BedrockProvider { LocateCli = () => "mock-aws.exe", OpenCodeUsagePath = Path.Combine(Settings.Folder, "missing-opencode.db") };
+        }
+
+        private static ProviderState CollectAfterRead(BedrockProvider provider, Probe probe)
+        {
+            var finished = new TaskCompletionSource<bool>();
+            probe.ReadFinished = () => finished.TrySetResult(true);
+            try
+            {
+                var state = provider.Collect(probe);
+                if (!state.Refreshing) return state;
+                Assert(finished.Task.Wait(5000), "The AWS fixture did not finish its background read.");
+                return provider.Collect(new Probe(probe.S) { AllowNetwork = false });
+            }
+            finally { probe.ReadFinished = null; }
         }
 
         private static string Result(string id, string status, string[] times, double[] values)
@@ -294,26 +311,26 @@ namespace AIMeter
                 return new Probe.ProcessResult { Started = true, Exit = 0, Out = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new string[0], new double[0])).ToArray()) };
             };
             var probe = new Probe(settings) { AllowNetwork = true };
-            var state = provider.Collect(probe);
+            var state = CollectAfterRead(provider, probe);
             Assert(billingCalls == 1 && metricCalls == 1 && state.Usage != null && state.Usage.Windows.Count == 1 && state.Usage.Windows[0].Amount == 2.5, "Spend was hidden/skipped when CloudWatch had no datapoints.");
-            provider.InvalidateNetwork(); provider.Collect(probe);
+            provider.InvalidateNetwork(); CollectAfterRead(provider, probe);
             Assert(billingCalls == 1, "Manual refresh made another charged call.");
             var other = MockProvider();
             other.Execute = provider.Execute;
-            other.Collect(probe);
+            CollectAfterRead(other, probe);
             Assert(billingCalls == 1, "Restart ignored the billing cache.");
             var old = BedrockProvider.ReadSpendCache("refresh-test").Reading;
             BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-23));
-            other.InvalidateNetwork(); other.Collect(probe);
+            other.InvalidateNetwork(); CollectAfterRead(other, probe);
             Assert(billingCalls == 1, "Billing refreshed before 24 hours had elapsed.");
             BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-25));
-            other.InvalidateNetwork(); other.Collect(probe);
+            other.InvalidateNetwork(); CollectAfterRead(other, probe);
             Assert(billingCalls == 2, "A successful reading never refreshed after 24 hours.");
             old.Month = BedrockProvider.MonthOf(DateTime.UtcNow.AddMonths(-1));
             BedrockProvider.WriteSpendCache(old, DateTime.UtcNow);
             var nextMonth = MockProvider();
             nextMonth.Execute = provider.Execute;
-            Assert(nextMonth.Collect(probe).Usage == null && billingCalls == 2,
+            Assert(CollectAfterRead(nextMonth, probe).Usage == null && billingCalls == 2,
                 "A prior-month amount appeared during the billing cooldown or bypassed it.");
             settings.AwsBedrockSpendEnabled = false;
             var off = other.Collect(new Probe(settings) { AllowNetwork = false });
@@ -329,13 +346,13 @@ namespace AIMeter
             string answer = Response(new[] { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" }.Select(id => Result(id, "Complete", new[] { now }, new double[] { 10 })).ToArray());
             provider.Execute = (exe, args, timeout) => new Probe.ProcessResult { Started = true, Exit = 0, Out = answer };
             var probe = new Probe(settings) { AllowNetwork = true };
-            var good = provider.Collect(probe);
+            var good = CollectAfterRead(provider, probe);
             Assert(good.Usage != null && good.Usage.Source == "live", "Initial complete reading missing.");
             answer = answer.Replace("Complete", "PartialData");
-            provider.InvalidateNetwork(); var partial = provider.Collect(probe);
+            provider.InvalidateNetwork(); var partial = CollectAfterRead(provider, probe);
             Assert(partial.Usage.Source == "cache" && partial.Notice.Contains("incomplete"), "Incomplete metrics replaced/relabeled a complete reading.");
             provider.Execute = (exe, args, timeout) => new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied GetMetricData" };
-            provider.InvalidateNetwork(); var failed = provider.Collect(probe);
+            provider.InvalidateNetwork(); var failed = CollectAfterRead(provider, probe);
             Assert(failed.Usage.Source == "cache" && failed.Notice.Contains("cloudwatch:GetMetricData"), "Permission error lost the cached reading or its notice.");
             settings.AwsBedrockRegion = "eu-north-1";
             var changed = provider.Collect(new Probe(settings) { AllowNetwork = false });
@@ -353,9 +370,9 @@ namespace AIMeter
             };
             var provider = new BedrockProvider { LocateCli = () => "mock-aws.exe", Execute = run };
             var probe = new Probe(settings) { AllowNetwork = true };
-            var state = provider.Collect(probe);
+            var state = CollectAfterRead(provider, probe);
             Assert(billingCalls == 1 && state.Notice.Contains("Cost Explorer"), "Billing failure was not reported.");
-            new BedrockProvider { LocateCli = provider.LocateCli, Execute = run }.Collect(probe);
+            CollectAfterRead(new BedrockProvider { LocateCli = provider.LocateCli, Execute = run }, probe);
             Assert(billingCalls == 1, "Restart retried a charged failed billing request within 24h.");
         }
 
@@ -396,7 +413,7 @@ namespace AIMeter
                     "{\"Events\":[" + string.Join(",", call, completion, withoutTokens, rejected, unrelated) + "]}" };
             };
             var settings = new Settings { AwsBedrockProfile = "example", AwsBedrockRegion = "us-west-2" };
-            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            var state = CollectAfterRead(provider, new Probe(settings) { AllowNetwork = true });
             Assert(state.Notice.Contains("CloudTrail") && state.Usage.Source == "live", "Fallback usage or source missing.");
             var windows = state.Usage.Windows;
             Assert(windows[0].Amount == 2 && windows[1].Amount == 2, "CloudTrail duplicated calls or counted an unrelated or rejected request.");
@@ -419,11 +436,11 @@ namespace AIMeter
                 return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + call + "]"
                     + (failSecondPage ? ",\"NextToken\":\"second\"" : "") + "}" };
             };
-            var good = provider.Collect(probe);
+            var good = CollectAfterRead(provider, probe);
             Assert(good.Usage.Windows[0].Amount == 1 && good.Usage.Windows[4].RightText == "Unavailable", "An absent completion was shown as zero tokens.");
             failSecondPage = true;
             provider.InvalidateNetwork();
-            var failure = provider.Collect(probe);
+            var failure = CollectAfterRead(provider, probe);
             Assert(failure.Usage.Source == "cache" && failure.Notice.Contains("could not finish"), "Incomplete pagination returned live totals.");
 
             foreach (string error in new[] { "Unable to locate credentials", "Token has expired and refresh failed",
@@ -435,7 +452,7 @@ namespace AIMeter
                     return new Probe.ProcessResult { Started = true, Exit = 1, Err = error };
                 };
                 provider.InvalidateNetwork();
-                Assert(provider.Collect(probe).Notice.Contains("could not sign in"), "Missing credentials did not show a sign-in notice.");
+                Assert(CollectAfterRead(provider, probe).Notice.Contains("could not sign in"), "Missing credentials did not show a sign-in notice.");
             }
         }
 
@@ -445,7 +462,7 @@ namespace AIMeter
             int calls = 0;
             var provider = MockProvider();
             provider.Execute = (exe, args, timeout) => { calls++; return new Probe.ProcessResult(); };
-            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            var state = CollectAfterRead(provider, new Probe(settings) { AllowNetwork = true });
             Assert(calls == 0 && state.Notice != null && state.Usage == null, "Invalid profile silently selected the default account.");
         }
 
@@ -468,7 +485,7 @@ namespace AIMeter
                 db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global.Replace("amazon-bedrock", "other-provider"), month.ToUnixTimeMilliseconds());
                 db.Execute("INSERT INTO session_message VALUES ('assistant',?,?)", global.Replace("ergo-1.0", "other-model"), month.ToUnixTimeMilliseconds());
             }
-            var state = provider.Collect(new Probe(settings) { AllowNetwork = true });
+            var state = CollectAfterRead(provider, new Probe(settings) { AllowNetwork = true });
             var estimate = state.Usage.Windows.Single();
             Assert(estimate.Amount.HasValue && Math.Abs(estimate.Amount.Value - 11.088) < 0.000001 && estimate.IsEstimated,
                 "The estimate did not apply published rates to both profiles and filter out unrelated or older messages.");
@@ -505,11 +522,11 @@ namespace AIMeter
                 return denied ? new Probe.ProcessResult { Started = true, Exit = 1, Err = "AccessDenied" }
                     : new Probe.ProcessResult { Started = true, Out = events };
             };
-            var state = provider.Collect(probe);
+            var state = CollectAfterRead(provider, probe);
             Assert(trailCalls == 0 && state.Usage.Windows.Count == 6, "The default made an extra request or added an estimate row.");
 
             settings.AwsBedrockEstimateFromCloudTrail = true;
-            state = provider.Collect(probe);
+            state = CollectAfterRead(provider, probe);
             var estimate = state.Usage.Windows.Last();
             Assert(trailCalls == 1 && estimate.IsEstimated && estimate.Amount.HasValue && Math.Abs(estimate.Amount.Value - 8.4) < 0.000001,
                 "The estimate did not price only the recognized Ergo profiles.");
@@ -517,13 +534,13 @@ namespace AIMeter
 
             denied = true;
             provider.InvalidateNetwork();
-            state = provider.Collect(probe);
+            state = CollectAfterRead(provider, probe);
             Assert(state.Usage.Source == "live" && state.Usage.Windows.Last().Amount == null,
                 "A denied CloudTrail estimate returned a value or marked healthy CloudWatch totals stale.");
 
             settings.AwsBedrockEstimateFromOpenCode = true;
             provider.InvalidateNetwork();
-            state = provider.Collect(probe);
+            state = CollectAfterRead(provider, probe);
             Assert(trailCalls == 2 && Ui.LabelOf(state.Usage.Windows.Last()) == "Est. cost (OpenCode)",
                 "Changing the estimate source kept querying CloudTrail or kept its cost caption.");
         }
@@ -561,7 +578,7 @@ namespace AIMeter
             Action<double> checkCost = expected =>
             {
                 provider.InvalidateNetwork();
-                var usageState = provider.Collect(probe).Usage;
+                var usageState = CollectAfterRead(provider, probe).Usage;
                 var amount = usageState.Windows.Last().Amount;
                 Assert(amount.HasValue && Math.Abs(amount.Value - expected) < 0.000001, "Incorrect running estimate.");
             };
@@ -583,12 +600,12 @@ namespace AIMeter
 
             now = now.AddMinutes(10);
             expectedStart = "2027-01-01T00:00:00Z";
-            Assert(provider.Collect(probe).Usage == null, "A new UTC month reused the previous estimate.");
+            Assert(CollectAfterRead(provider, probe).Usage == null, "A new UTC month reused the previous estimate.");
             events = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"january\"," + model + "," + usage, now);
             checkCost(4);
             settings.AwsBedrockRegion = "eu-north-1";
             events = "";
-            Assert(provider.Collect(probe).Usage == null, "A different region reused the previous estimate.");
+            Assert(CollectAfterRead(provider, probe).Usage == null, "A different region reused the previous estimate.");
         }
 
         private static void CloudWatchTimeout()
@@ -607,18 +624,61 @@ namespace AIMeter
                 Assert(!timedOut && args.StartsWith("cloudtrail "), "A CloudWatch timeout tried another request.");
                 return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + invocation + "]}" };
             };
-            var first = provider.Collect(probe).Usage;
+            var first = CollectAfterRead(provider, probe).Usage;
             Assert(first != null && first.Source == "live" && Math.Abs(first.Windows.Single().Amount.GetValueOrDefault() - 4) < 0.000001,
                 "An independently fetched CloudTrail estimate should be live when CloudWatch has no datapoints.");
             timedOut = true;
             provider.InvalidateNetwork();
-            var cached = provider.Collect(probe).Usage;
+            var cached = CollectAfterRead(provider, probe).Usage;
             Assert(cached != null && cached.Source == "cache" && cached.At == first.At
                 && Math.Abs(cached.Windows.Single().Amount.GetValueOrDefault() - 4) < 0.000001,
                 "A timeout lost the previous estimate or reported a new reading.");
             var cold = MockProvider();
             cold.Execute = provider.Execute;
-            Assert(cold.Collect(probe).Usage == null, "A fresh provider showed an estimate after a timeout.");
+            Assert(CollectAfterRead(cold, probe).Usage == null, "A fresh provider showed an estimate after a timeout.");
+        }
+
+        private static void BackgroundRefresh()
+        {
+            var settings = new Settings { AwsBedrockRegion = "us-west-2" };
+            var provider = MockProvider();
+            var probe = new Probe(settings) { AllowNetwork = true };
+            string day = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            string[] ids = { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" };
+            Func<int, Probe.ProcessResult> metrics = n => new Probe.ProcessResult
+            {
+                Started = true,
+                Out = Response(ids.Select(id => Result(id, "Complete", new[] { day }, new[] { (double)n })).ToArray()),
+            };
+            provider.Execute = (exe, args, timeout) => metrics(1);
+            Assert(CollectAfterRead(provider, probe).Usage.Windows[0].RightText == "2", "The first reading is missing.");
+
+            var finished = new TaskCompletionSource<bool>();
+            var release = new TaskCompletionSource<bool>();
+            probe.ReadFinished = () => finished.TrySetResult(true);
+            int calls = 0;
+            provider.Execute = (exe, args, timeout) =>
+            {
+                Interlocked.Increment(ref calls);
+                if (!release.Task.Wait(5000)) throw new TimeoutException("Test did not release the AWS command.");
+                return metrics(args.Contains("--region \"us-west-2\"") ? 2 : 3);
+            };
+            provider.InvalidateNetwork();
+            try
+            {
+                var pending = provider.Collect(probe);
+                Assert(pending.Refreshing && pending.Usage.Windows[0].RightText == "2", "A pending refresh lost the last reading.");
+                provider.InvalidateNetwork();
+                settings.AwsBedrockRegion = "eu-west-1";
+                pending = provider.Collect(probe);
+                Assert(pending.Refreshing && pending.Usage == null, "A region change displayed the previous region's reading.");
+            }
+            finally { release.TrySetResult(true); }
+
+            Assert(finished.Task.Wait(5000) && calls == 1, "The in-flight read was duplicated or did not wake the collector.");
+            Assert(provider.Collect(new Probe(settings)).Usage == null, "A completed read from the previous region was shown.");
+            var newRegion = CollectAfterRead(provider, probe);
+            Assert(calls == 2 && newRegion.Usage.Windows[0].RightText == "6", "The new region did not refresh immediately.");
         }
 
         private static void CountRows()

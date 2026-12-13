@@ -3,6 +3,7 @@
 AI Meter reads your Amazon Bedrock usage through the **installed AWS CLI**, which signs every request with its
 own credential chain (`~/.aws`, AWS SSO, environment variables). AI Meter never reads, copies or sends credentials,
 and it starts the CLI without a shell. Reading usage requires AWS credentials with monitoring permissions.
+AWS calls run in the background so the other cards keep updating while Bedrock refreshes.
 
 ## What is read
 
