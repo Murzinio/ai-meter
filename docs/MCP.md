@@ -407,7 +407,7 @@ The Windows build is x64; on Windows on ARM it runs under emulation.
 **Who installs it.** Only the user, with the buttons in Settings › MCP › Delegation agent, which also remove each copy. No MCP tool installs, updates or removes anything, and none returns a key. A coordinator that finds a copy missing tells the user where to set it up (`runtimes.managed[].set_up_in`) and does not try to.
 - AI Meter downloads the pinned release from `github.com` (GitHub redirects to its release storage host), checks it against a SHA-256 kept in its own sources and discards any other file. The archive is hashed through one file handle held without sharing, with a new file and a new staging folder for each attempt; leftovers of earlier attempts are deleted and never promoted. A newer Pi is adopted only by a new AI Meter version, after the dispatch of both copies is verified.
 - The copy on Windows is unpacked to `managed\pi\<version>` under `%LOCALAPPDATA%\AIMeter` for the GitHub build: the local part of the profile, which stays on this PC, where `%APPDATA%` can be copied to a server and to other PCs with a roaming profile, and the key file is plain text. The Microsoft Store build does not yet offer managed Pi. Its designated folder is `%USERPROFILE%\.aimeter` because packaged AppData is private to the app. It is outside `PATH`, and nothing else on the PC is changed.
-- **Inside WSL**, installation requires a running distribution and an explicit request in Settings. AI Meter downloads and verifies the archive on Windows. Through `wsl.exe` it runs `chmod` to make the configuration folder private, then feeds the verified bytes to `tar` in a new staging folder. A rename promotes the unpacked files with their permissions intact. No MCP call or delegated task installs Pi.
+- **Inside WSL**, installation requires a running distribution and an explicit request in Settings. AI Meter first runs `chmod 700` through `wsl.exe` to make the configuration folder private. It then downloads and verifies the archive on Windows and feeds it to the distribution's `tar` through `wsl.exe` to unpack it in a new staging folder. A rename promotes the unpacked files with their permissions intact. No MCP call or delegated task installs Pi.
 
 **Its own configuration and keys.**
 - Each copy runs with its own folder, `config` next to the program, passed as `PI_CODING_AGENT_DIR` (the `{config}` placeholder of its definition). It never reads or writes the user's `~/.pi`. Inside WSL the folder has mode 700, so other Linux users cannot read the keys.
@@ -571,7 +571,7 @@ A refresh:
 - never asks a service before the time it gave when it answered "too many requests" (`429`, with or without `Retry-After`);
 - waits up to 20 seconds. After that, the tool answers with the previous reading, and the new one arrives in a later call.
 
-Every result of the four network tools includes `freshness`, one entry per service:
+Each of the five tools that can refresh network data returns a `freshness` object with one entry per service.
 
 ```json
 "freshness": {
