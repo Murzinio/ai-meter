@@ -37,9 +37,9 @@ namespace AIMeter
         {
             long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
             string json = "{\"hasQuotaData\":true"
-                + ",\"per5HourPercentage\":45.5,\"per5HourResetTime\":" + (nowMs + (long)3600 * 1000)
-                + ",\"per1WeekPercentage\":30,\"per1WeekResetTime\":" + (nowMs + (long)86400 * 1000)
-                + ",\"per1MonthPercentage\":15,\"per1MonthResetTime\":" + (nowMs + (long)86400 * 30 * 1000)
+                + ",\"per5HourPercentage\":0.455,\"per5HourResetTime\":" + (nowMs + (long)3600 * 1000)
+                + ",\"per1WeekPercentage\":0.30,\"per1WeekResetTime\":" + (nowMs + (long)86400 * 1000)
+                + ",\"per1MonthPercentage\":0.15,\"per1MonthResetTime\":" + (nowMs + (long)86400 * 30 * 1000)
                 + "}";
             var u = QwenProvider.Parse(json);
             Assert(u != null, "Token-plan full answer gave no usage.");
@@ -57,7 +57,7 @@ namespace AIMeter
 
         private static void TokenPlanClamping()
         {
-            string json = "{\"hasQuotaData\":true,\"per5HourPercentage\":150,\"per1WeekPercentage\":-5,\"per1MonthPercentage\":80}";
+            string json = "{\"hasQuotaData\":true,\"per5HourPercentage\":1.5,\"per1WeekPercentage\":-0.05,\"per1MonthPercentage\":0.8}";
             var u = QwenProvider.Parse(json);
             Assert(u != null, "Clamping case gave no usage.");
             Assert(u.Windows[0].Used == 100, "Over-100 not clamped: " + u.Windows[0].Used);
@@ -74,9 +74,9 @@ namespace AIMeter
         private static void CodingPlanFull()
         {
             long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
-            string json = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":5000,\"totalQuota\":10000,\"percentage\":50,\"resetTime\":" + (nowMs + (long)3600 * 1000) + "}"
-                + ",\"perWeek\":{\"usedQuota\":3000,\"totalQuota\":10000,\"percentage\":30,\"resetTime\":" + (nowMs + (long)86400 * 1000) + "}"
-                + ",\"perBillMonth\":{\"usedQuota\":1500,\"totalQuota\":10000,\"percentage\":15,\"resetTime\":" + (nowMs + (long)86400 * 30 * 1000) + "}}";
+            string json = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":5000,\"totalQuota\":10000,\"percentage\":0.5,\"resetTime\":" + (nowMs + (long)3600 * 1000) + "}"
+                + ",\"perWeek\":{\"usedQuota\":3000,\"totalQuota\":10000,\"percentage\":0.3,\"resetTime\":" + (nowMs + (long)86400 * 1000) + "}"
+                + ",\"perBillMonth\":{\"usedQuota\":1500,\"totalQuota\":10000,\"percentage\":0.15,\"resetTime\":" + (nowMs + (long)86400 * 30 * 1000) + "}}";
             var u = QwenProvider.Parse(json);
             Assert(u != null, "Coding-plan full gave no usage.");
             Assert(u.Windows.Count == 3, "Coding-plan expected 3 windows, got " + u.Windows.Count);
@@ -141,22 +141,22 @@ namespace AIMeter
             Assert(QwenProvider.Parse("{\"hasQuotaData\":true,\"per5HourPercentage\":\"NaN\"}") == null, "NaN string gave windows.");
             // resetTime 0 must not throw InvalidOperationException
             long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
-            string jsonZeroReset = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":100,\"totalQuota\":1000,\"percentage\":10,\"resetTime\":0}}";
+            string jsonZeroReset = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":100,\"totalQuota\":1000,\"percentage\":0.1,\"resetTime\":0}}";
             var u = QwenProvider.Parse(jsonZeroReset);
             Assert(u != null && u.Windows.Count == 1, "resetTime 0 gave wrong count");
             Assert(u.Windows[0].ResetsAt == null, "resetTime 0 should be null ResetsAt, got " + (u.Windows[0].ResetsAt.HasValue ? u.Windows[0].ResetsAt.Value.ToString() : "null"));
             Assert(u.Windows[0].StartedAt == null, "StartedAt should be null when ResetsAt is null.");
             // Huge timestamp must not throw
-            string jsonHuge = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":100,\"totalQuota\":1000,\"percentage\":10,\"resetTime\":100000000000000000000}}";
+            string jsonHuge = "{\"instanceType\":\"Pro\",\"per5Hour\":{\"usedQuota\":100,\"totalQuota\":1000,\"percentage\":0.1,\"resetTime\":100000000000000000000}}";
             var uHuge = QwenProvider.Parse(jsonHuge);
             Assert(uHuge != null && uHuge.Windows.Count == 1, "Huge timestamp gave wrong count");
             Assert(uHuge.Windows[0].ResetsAt == null, "Huge timestamp should be null, not throw.");
             // Boolean percentage must be skipped
             Assert(QwenProvider.Parse("{\"hasQuotaData\":true,\"per5HourPercentage\":true}") == null, "bool percentage gave windows.");
-            // Token-plan ratio boundary: 1.2 as percent 1.2% vs ratio: with 1.0 threshold, 1.2 stays 1.2 (percent branch)
+            // Extra ratio above 1.0 scales past 100% and clamps (bl documents ratios in [0, 1]).
             string json12 = "{\"hasQuotaData\":true,\"per5HourPercentage\":1.2}";
             var u12 = QwenProvider.Parse(json12);
-            Assert(u12 == null || Math.Abs(u12.Windows[0].Used - 1.2) < 1e-9, "1.2 boundary wrong: " + (u12 == null ? "null" : u12.Windows[0].Used.ToString()));
+            Assert(u12 != null && u12.Windows[0].Used == 100, "1.2 ratio should clamp to 100: " + (u12 == null ? "null" : u12.Windows[0].Used.ToString()));
         }
 
         private static void DeterministicOrder()

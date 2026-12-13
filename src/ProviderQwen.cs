@@ -139,7 +139,8 @@ namespace AIMeter
                 if (!w.TryGetValue("pct", out p) || p == null) continue;
                 double raw = p.Value;
                 if (double.IsNaN(raw) || double.IsInfinity(raw)) continue;
-                double pct = raw <= 1.0 ? raw * 100.0 : raw;
+                // bl returns ratios in [0, 1] (see quota-box.ts: percentage is a usage ratio, shown x100), so always scale.
+                double pct = raw * 100.0;
                 if (double.IsNaN(pct) || double.IsInfinity(pct)) continue;
                 double clamped = Math.Max(0, Math.Min(100, pct));
                 double? resetNum;
@@ -218,8 +219,8 @@ namespace AIMeter
                 {
                     double f = pctField.Value;
                     if (double.IsNaN(f) || double.IsInfinity(f)) continue;
-                    if (f > 1.0) pctValue = f;
-                    else pctValue = f * 100.0;
+                    // bl's percentage is a ratio in [0, 1] (usage/total in coding-plan.ts), so always scale.
+                    pctValue = f * 100.0;
                     hasPct = true;
                 }
                 else if (used.HasValue && total.HasValue && total.Value > 0)
