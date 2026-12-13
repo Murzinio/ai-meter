@@ -48,9 +48,9 @@ namespace AIMeter
             Assert(Math.Abs(five.Used - 45.5) < 1e-9, "5-hour percent wrong: " + five.Used);
             Assert(five.Short == UsageWindow.ShortFiveHours, "5-hour short wrong: " + five.Short);
             Assert(five.ResetsAt.HasValue && five.StartedAt.HasValue && (five.ResetsAt.Value - five.StartedAt.Value).TotalHours >= 4.9 && (five.ResetsAt.Value - five.StartedAt.Value).TotalHours <= 5.1, "5-hour boundaries wrong");
-            Assert(u.Windows[1].Used == 30, "Weekly percent wrong");
+            Assert(Math.Abs(u.Windows[1].Used - 30) < 1e-9, "Weekly percent wrong");
             Assert(u.Windows[1].Short == UsageWindow.ShortWeek, "Weekly short wrong");
-            Assert(u.Windows[2].Used == 15, "Monthly percent wrong");
+            Assert(Math.Abs(u.Windows[2].Used - 15) < 1e-9, "Monthly percent wrong");
             Assert(u.Windows[2].Short == UsageWindow.ShortMonth, "Monthly short wrong");
             Assert(Ui.Primary(u) == five, "Primary should be the 5-hour window.");
         }
@@ -60,8 +60,8 @@ namespace AIMeter
             string json = "{\"hasQuotaData\":true,\"per5HourPercentage\":1.5,\"per1WeekPercentage\":-0.05,\"per1MonthPercentage\":0.8}";
             var u = QwenProvider.Parse(json);
             Assert(u != null, "Clamping case gave no usage.");
-            Assert(u.Windows[0].Used == 100, "Over-100 not clamped: " + u.Windows[0].Used);
-            Assert(u.Windows[1].Used == 0, "Negative not clamped: " + u.Windows[1].Used);
+            Assert(Math.Abs(u.Windows[0].Used - 100) < 1e-9, "Over-100 not clamped: " + u.Windows[0].Used);
+            Assert(Math.Abs(u.Windows[1].Used) < 1e-9, "Negative not clamped: " + u.Windows[1].Used);
         }
 
         private static void TokenPlanMissing()
@@ -132,7 +132,7 @@ namespace AIMeter
         private static void HasQuotaDataFalse()
         {
             Assert(QwenProvider.Parse("{\"hasQuotaData\":false,\"per1MonthPercentage\":0}") == null, "hasQuotaData false with 0% should be null.");
-            Assert(QwenProvider.Parse("{\"hasQuotaData\":\"false\",\"per1MonthPercentage\":50}") == null, "string false should be null.");
+            Assert(QwenProvider.Parse("{\"hasQuotaData\":\"false\",\"per1MonthPercentage\":0.5}") == null, "string false should be null.");
         }
 
         private static void InvalidNumbers()
@@ -156,12 +156,12 @@ namespace AIMeter
             // Extra ratio above 1.0 scales past 100% and clamps (bl documents ratios in [0, 1]).
             string json12 = "{\"hasQuotaData\":true,\"per5HourPercentage\":1.2}";
             var u12 = QwenProvider.Parse(json12);
-            Assert(u12 != null && u12.Windows[0].Used == 100, "1.2 ratio should clamp to 100: " + (u12 == null ? "null" : u12.Windows[0].Used.ToString()));
+            Assert(u12 != null && Math.Abs(u12.Windows[0].Used - 100) < 1e-9, "1.2 ratio should clamp to 100: " + (u12 == null ? "null" : u12.Windows[0].Used.ToString()));
         }
 
         private static void DeterministicOrder()
         {
-            string json = "{\"hasQuotaData\":true,\"per1MonthPercentage\":15,\"per1MonthResetTime\":1799337600000,\"per5HourPercentage\":45.5,\"per5HourResetTime\":1799337600000}";
+            string json = "{\"hasQuotaData\":true,\"per1MonthPercentage\":0.15,\"per1MonthResetTime\":1799337600000,\"per5HourPercentage\":0.455,\"per5HourResetTime\":1799337600000}";
             var u = QwenProvider.Parse(json);
             Assert(u != null && u.Windows.Count == 2, "Ordering case count wrong");
             Assert(u.Windows[0].Short == UsageWindow.ShortFiveHours, "First window should be 5h, got " + u.Windows[0].Short);
@@ -170,7 +170,7 @@ namespace AIMeter
 
         private static void Per1Day()
         {
-            string json = "{\"hasQuotaData\":true,\"per1DayPercentage\":10,\"per1DayResetTime\":1799337600000}";
+            string json = "{\"hasQuotaData\":true,\"per1DayPercentage\":0.1,\"per1DayResetTime\":1799337600000}";
             var u = QwenProvider.Parse(json);
             Assert(u != null && u.Windows.Count == 1, "per1Day count wrong");
             Assert(u.Windows[0].Short == UsageWindow.ShortDay, "per1Day short should be 1d, got " + u.Windows[0].Short);
