@@ -135,24 +135,29 @@ namespace AIMeter
                 Assert(m.Busy == 2 && m.ContextUsed == 0, "A server with slots disabled should still report passive activity.");
                 server.AssertAsked("/props", "/metrics");
             }
-            foreach (var props in new[]
+            foreach (var sample in new[]
             {
-                LlamaProps.Replace("\"endpoint_metrics\":true", "\"endpoint_metrics\":false"),
-                LlamaProps.Replace("\"endpoint_metrics\":true,", ""),
-                LlamaProps.Replace("b10519-947fd9bb", "b10518-abcdef0"),
-                LlamaProps.Replace("\"is_sleeping\":false", "\"is_sleeping\":true"),
+                new { Props = LlamaProps.Replace("\"endpoint_metrics\":true", "\"endpoint_metrics\":false"), NamedBuild = "" },
+                new { Props = LlamaProps.Replace("\"endpoint_metrics\":true,", ""), NamedBuild = "" },
+                new { Props = LlamaProps.Replace("b10519-947fd9bb", "b10518-abcdef0"), NamedBuild = "b10518-abcdef0" },
+                new { Props = LlamaProps.Replace("b10519-947fd9bb", "b0-unknown"), NamedBuild = "b0-unknown" },
+                new { Props = LlamaProps.Replace("\"build_info\":\"b10519-947fd9bb\",", ""), NamedBuild = "" },
+                new { Props = LlamaProps.Replace("\"is_sleeping\":false", "\"is_sleeping\":true"), NamedBuild = "" },
             })
-                using (var server = new Routes(new Dictionary<string, string> { { "/props", props }, { "/metrics", LlamaMetrics } }))
+                using (var server = new Routes(new Dictionary<string, string> { { "/props", sample.Props }, { "/metrics", LlamaMetrics } }))
                 {
                     var m = provider.LlamaCpp(server.Port);
                     Assert(m.Busy == null && m.ContextUsed == 0 && m.Slots == 4, "Activity should be unknown while slot capacity is available.");
-                    if (props.Contains("\"is_sleeping\":true"))
+                    if (sample.Props.Contains("\"is_sleeping\":true"))
                         Assert(m.Detail == L.T("sleeping") && m.MonitoringNotice == null, "Sleeping models should show their state without a setup notice.");
                     else
                     {
                         string notice = Ui.SegmentLines(m).Single();
                         Assert(notice.Contains("--metrics") && notice.Contains("b10519"), "The card should explain how to enable activity and context.");
-                        Assert(notice.Contains("b10518-abcdef0") == props.Contains("b10518-abcdef0"), "Only older builds should be named in the notice.");
+                        if (sample.NamedBuild.Length == 0)
+                            Assert(!notice.Contains("Running build"), "A supported or missing build should have no running-build label.");
+                        else
+                            Assert(notice.Contains("Running build: " + sample.NamedBuild + "."), "The notice should name " + sample.NamedBuild + ".");
                     }
                     server.AssertAsked("/props");
                 }

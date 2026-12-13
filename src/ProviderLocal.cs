@@ -458,7 +458,8 @@ namespace AIMeter
             else if (canSleep && !sleeping && !NInferEngine.Is(m.Build))
             {
                 m.MonitoringNotice = L.T("To see activity and context usage, start llama-server b10519 or later with --metrics.");
-                if (build < 10519) m.MonitoringNotice += " " + L.F("Running build: {0}.", m.Build);
+                if (!(build >= 10519) && !string.IsNullOrWhiteSpace(m.Build))
+                    m.MonitoringNotice += " " + L.F("Running build: {0}.", m.Build);
             }
             if (S.LocalPassiveMonitoring) return m;
             object slotsEndpoint = JPath.Get(props, "endpoint_slots");
