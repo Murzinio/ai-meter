@@ -81,6 +81,7 @@ namespace AIMeter
                 if (pauseMs > 0) Thread.Sleep(pauseMs);
             } while (true);
 
+            reading.TrailFailed = forEstimate;
             if (forUsage && reading.TrailNotice == null)
                 reading.TrailNotice = "CloudTrail could not finish reading Bedrock event history";
             return null;

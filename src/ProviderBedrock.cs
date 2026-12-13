@@ -30,7 +30,7 @@ namespace AIMeter
             public string Key, EstimateKey;
             public Usage Live;
             public SpendReading Spend;
-            public bool CliMissing, Failed, AuthError, NoMetrics, Partial, InvalidSettings;
+            public bool CliMissing, Failed, AuthError, NoMetrics, Partial, InvalidSettings, TrailFailed;
             public string SpendNotice, TrailNotice;
             public double? CloudTrailCost;
             public DateTime TrailReadThroughUtc;
@@ -145,7 +145,8 @@ namespace AIMeter
                 var estimate = openCode ? OpenCodeEstimateWindow(p, now) : CloudTrailEstimateWindow(now, trail == null ? null : trail.CloudTrailCost);
                 if (st.Usage == null && estimate.Amount.HasValue)
                 {
-                    bool stale = !openCode && (trail.Failed || (now - trail.TrailReadThroughUtc).TotalMinutes > interval + 2);
+                    bool stale = !openCode && (trail.Failed || trail.TrailFailed
+                        || (now - trail.TrailReadThroughUtc).TotalMinutes > interval + 2);
                     st.Usage = new Usage
                     {
                         Source = openCode ? "local" : stale ? "cache" : "live",
@@ -350,7 +351,7 @@ namespace AIMeter
         /// <summary>The six count rows: requests, input and output tokens, today and this UTC month.</summary>
         internal static Usage CountUsage(MetricTotals t, DateTime nowUtc)
         {
-            var u = new Usage { Source = "live", At = DateTime.Now };
+            var u = new Usage { Source = "live", At = nowUtc.ToLocalTime() };
             DateTime start = MonthStartUtc(nowUtc), today = new DateTime(nowUtc.Year, nowUtc.Month, nowUtc.Day, 0, 0, 0, DateTimeKind.Utc);
             AddCounts(u, "Requests", "count:requests", t.RequestsToday, t.RequestsMonth, today, start);
             AddCounts(u, "Input tokens", "count:tokens", t.InputToday, t.InputMonth, today, start, t);

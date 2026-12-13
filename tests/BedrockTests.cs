@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -42,7 +43,15 @@ namespace AIMeter
             test("The opt-in CloudTrail estimate prices Ergo without OpenCode and leaves CloudWatch usage intact", CloudTrailEstimate);
             test("CloudTrail estimates roll forward, join delayed events, retry incomplete reads and reset by UTC month and region", IncrementalCloudTrailEstimate);
             test("CloudWatch timeouts skip extra network work and retain the prior CloudTrail estimate as cached", CloudWatchTimeout);
-            test("Bedrock keeps the last reading while refreshing and discards results for an old AWS region", BackgroundRefresh);
+            test("A manual Bedrock refresh joins a read for the same scope", () => BackgroundRefresh("same"));
+            test("Bedrock discards in-flight usage from an old AWS region, profile or UTC day", () =>
+            {
+                BackgroundRefresh("region");
+                BackgroundRefresh("profile");
+                BackgroundRefresh("day");
+            });
+            test("Bedrock keeps usage and refreshes the new estimate mode after an in-flight read", () => BackgroundRefresh("estimate"));
+            test("The shared runner captures an unsuccessful exit, separate streams and a child-only environment", ProcessResult);
             test("Failed billing attempts are spaced across restarts", BillingFailures);
             test("Bad settings never fall back to another AWS account", InvalidSettingsFlow);
             test("Count rows are six NoBar windows with count units and compact right text", CountRows);
@@ -577,34 +586,35 @@ namespace AIMeter
                 return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[" + events + "]"
                     + (incomplete ? ",\"NextToken\":\"retry\"" : "") + "}" };
             };
-            Action<double> checkCost = expected =>
+            Action<double, string> checkCost = (expected, source) =>
             {
                 provider.InvalidateNetwork();
                 var usageState = CollectAfterRead(provider, probe).Usage;
                 var amount = usageState.Windows.Last().Amount;
                 Assert(amount.HasValue && Math.Abs(amount.Value - expected) < 0.000001, "Incorrect running estimate.");
+                Assert(usageState.Source == source, "Incorrect source for the running estimate.");
             };
-            checkCost(4);
+            checkCost(4, "live");
             now = now.AddMinutes(6);
             expectedStart = "2026-12-31T23:30:00Z";
             events = call + "," + completion;
             incomplete = true;
-            checkCost(4);
+            checkCost(4, "cache");
             now = now.AddMinutes(6);
             incomplete = false;
             cloudWatchDenied = true;
-            checkCost(8);
+            checkCost(8, "live");
             Assert(lookups == 4, "The opted-in fallback should share the incremental lookup with the estimate.");
             now = now.AddMinutes(1);
             expectedStart = "2026-12-31T23:42:00Z";
             events = "";
-            checkCost(8);
+            checkCost(8, "live");
 
             now = now.AddMinutes(10);
             expectedStart = "2027-01-01T00:00:00Z";
             Assert(CollectAfterRead(provider, probe).Usage == null, "A new UTC month reused the previous estimate.");
             events = TrailEvent("Converse", "AwsApiCall", "\"requestID\":\"january\"," + model + "," + usage, now);
-            checkCost(4);
+            checkCost(4, "live");
             settings.AwsBedrockRegion = "eu-north-1";
             events = "";
             Assert(CollectAfterRead(provider, probe).Usage == null, "A different region reused the previous estimate.");
@@ -640,12 +650,14 @@ namespace AIMeter
             Assert(CollectAfterRead(cold, probe).Usage == null, "A fresh provider showed an estimate after a timeout.");
         }
 
-        private static void BackgroundRefresh()
+        private static void BackgroundRefresh(string change)
         {
             var settings = new Settings { AwsBedrockRegion = "us-west-2" };
             var provider = MockProvider();
             var probe = new Probe(settings) { AllowNetwork = true };
-            string day = DateTime.UtcNow.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            var now = Now;
+            provider.UtcNow = () => now;
+            string day = now.Date.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             string[] ids = { "q_invocations", "q_input", "q_output", "q_inferences", "q_mantle_input", "q_mantle_output" };
             Func<int, Probe.ProcessResult> metrics = n => new Probe.ProcessResult
             {
@@ -659,11 +671,17 @@ namespace AIMeter
             var release = new TaskCompletionSource<bool>();
             probe.ReadFinished = () => finished.TrySetResult(true);
             int calls = 0;
+            int trails = 0;
             provider.Execute = (exe, args, timeout) =>
             {
-                Interlocked.Increment(ref calls);
+                if (args.StartsWith("cloudtrail "))
+                {
+                    Interlocked.Increment(ref trails);
+                    return new Probe.ProcessResult { Started = true, Out = "{\"Events\":[]}" };
+                }
+                int call = Interlocked.Increment(ref calls);
                 if (!release.Task.Wait(5000)) throw new TimeoutException("Test did not release the AWS command.");
-                return metrics(args.Contains("--region \"us-west-2\"") ? 2 : 3);
+                return metrics(call == 1 ? 2 : 3);
             };
             provider.InvalidateNetwork();
             try
@@ -671,16 +689,35 @@ namespace AIMeter
                 var pending = provider.Collect(probe);
                 Assert(pending.Refreshing && pending.Usage.Windows[0].RightText == "2", "A pending refresh lost the last reading.");
                 provider.InvalidateNetwork();
-                settings.AwsBedrockRegion = "eu-west-1";
+                if (change == "region") settings.AwsBedrockRegion = "eu-west-1";
+                if (change == "profile") settings.AwsBedrockProfile = "other-profile";
+                if (change == "day") now = now.AddDays(1);
+                if (change == "estimate") settings.AwsBedrockEstimateFromCloudTrail = true;
                 pending = provider.Collect(probe);
-                Assert(pending.Refreshing && pending.Usage == null, "A region change displayed the previous region's reading.");
+                bool keepUsage = change == "same" || change == "estimate";
+                Assert(pending.Refreshing && (pending.Usage != null) == keepUsage, "Pending usage did not match the current scope.");
             }
             finally { release.TrySetResult(true); }
 
             Assert(finished.Task.Wait(5000) && calls == 1, "The in-flight read was duplicated or did not wake the collector.");
-            Assert(provider.Collect(new Probe(settings)).Usage == null, "A completed read from the previous region was shown.");
-            var newRegion = CollectAfterRead(provider, probe);
-            Assert(calls == 2 && newRegion.Usage.Windows[0].RightText == "6", "The new region did not refresh immediately.");
+            var published = provider.Collect(new Probe(settings));
+            if (change != "same" && change != "estimate")
+                Assert(published.Usage == null, "A completed read from the previous scope was shown.");
+            var fresh = CollectAfterRead(provider, probe);
+            int expectedCalls = change == "same" ? 1 : 2;
+            Assert(calls == expectedCalls && fresh.Usage.Windows[1].RightText == (change == "same" ? "4" : "6"),
+                "The next read was duplicated or did not refresh immediately for the new settings.");
+            Assert(trails == (change == "estimate" ? 1 : 0), "The background request used the wrong estimate mode.");
+        }
+
+        private static void ProcessResult()
+        {
+            string shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            var environment = new Dictionary<string, string> { { "AIMETER_TEST_CHILD_OUTPUT", "fixture-stdout" } };
+            const string args = "/d /c \"echo %AIMETER_TEST_CHILD_OUTPUT%& echo fixture-stderr 1>&2& exit /b 7\"";
+            var result = Probe.RunProcess(shell, args, 5000, Encoding.UTF8, environment);
+            Assert(result.Started && result.Exit == 7 && result.Out.Trim() == "fixture-stdout" && result.Err.Trim() == "fixture-stderr",
+                "The shared runner lost the child's environment, exit code or separate output.");
         }
 
         private static void CountRows()
