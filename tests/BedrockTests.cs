@@ -297,6 +297,8 @@ namespace AIMeter
         {
             var settings = new Settings { AwsBedrockEnabled = true, AwsBedrockProfile = "refresh-test", AwsBedrockRegion = "eu-north-1", AwsBedrockSpendEnabled = true };
             var provider = MockProvider();
+            var now = new DateTime(2026, 12, 30, 22, 0, 0, DateTimeKind.Utc);
+            provider.UtcNow = () => now;
             int billingCalls = 0, metricCalls = 0;
             provider.Execute = (exe, args, timeout) =>
             {
@@ -317,19 +319,19 @@ namespace AIMeter
             Assert(billingCalls == 1, "Manual refresh made another charged call.");
             var other = MockProvider();
             other.Execute = provider.Execute;
+            other.UtcNow = provider.UtcNow;
             CollectAfterRead(other, probe);
             Assert(billingCalls == 1, "Restart ignored the billing cache.");
-            var old = BedrockProvider.ReadSpendCache("refresh-test").Reading;
-            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-23));
+            now = now.AddHours(23);
             other.InvalidateNetwork(); CollectAfterRead(other, probe);
             Assert(billingCalls == 1, "Billing refreshed before 24 hours had elapsed.");
-            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow.AddHours(-25));
+            now = now.AddHours(2);
             other.InvalidateNetwork(); CollectAfterRead(other, probe);
             Assert(billingCalls == 2, "A successful reading never refreshed after 24 hours.");
-            old.Month = BedrockProvider.MonthOf(DateTime.UtcNow.AddMonths(-1));
-            BedrockProvider.WriteSpendCache(old, DateTime.UtcNow);
+            now = now.AddHours(2);
             var nextMonth = MockProvider();
             nextMonth.Execute = provider.Execute;
+            nextMonth.UtcNow = provider.UtcNow;
             Assert(CollectAfterRead(nextMonth, probe).Usage == null && billingCalls == 2,
                 "A prior-month amount appeared during the billing cooldown or bypassed it.");
             settings.AwsBedrockSpendEnabled = false;
