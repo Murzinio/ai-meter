@@ -29,6 +29,7 @@ namespace AIMeter
         public bool FindKeys { get; set; }          // Discover existing API keys in local apps on Windows and WSL.
         public bool LocalEnabled { get; set; }      // Local models, including Ollama, LM Studio and llama.cpp.
         public bool LocalAgents { get; set; }       // CLI sessions, including OpenCode and Pi.
+        public bool LocalPassiveMonitoring { get; set; }   // Skip llama.cpp slot reads even during generation.
         public string WslDistro { get; set; }
         public string WslUser { get; set; }
 
