@@ -33,7 +33,7 @@ namespace AIMeter
             public bool CliMissing, Failed, AuthError, NoMetrics, Partial, InvalidSettings, TrailFailed;
             public string SpendNotice, TrailNotice;
             public double? CloudTrailCost;
-            public DateTime TrailReadThroughUtc;
+            public DateTime TrailReadAtUtc;
         }
 
         private readonly BackgroundRead<Reading> reading = new BackgroundRead<Reading>(IdValue);
@@ -115,7 +115,8 @@ namespace AIMeter
                 {
                     var locate = LocateCli;
                     var execute = Execute;
-                    if (reading.Start(p, () => Read(reading.Latest, trailProgress, locate, execute, now,
+                    var utcNow = UtcNow;
+                    if (reading.Start(p, () => Read(reading.Latest, trailProgress, locate, execute, now, utcNow,
                         key, profile, region, invalid, billing, estimateKey)))
                     {
                         scheduledKey = requestKey;
@@ -146,11 +147,11 @@ namespace AIMeter
                 if (st.Usage == null && estimate.Amount.HasValue)
                 {
                     bool stale = !openCode && (trail.Failed || trail.TrailFailed
-                        || (now - trail.TrailReadThroughUtc).TotalMinutes > interval + 2);
+                        || (now - trail.TrailReadAtUtc).TotalMinutes > interval + 2);
                     st.Usage = new Usage
                     {
                         Source = openCode ? "local" : stale ? "cache" : "live",
-                        At = openCode ? DateTime.Now : trail.TrailReadThroughUtc.ToLocalTime(),
+                        At = openCode ? DateTime.Now : trail.TrailReadAtUtc.ToLocalTime(),
                         Identity = openCode ? "opencode-local" : (profile ?? "") + "|" + region,
                     };
                 }
@@ -176,7 +177,7 @@ namespace AIMeter
         }
 
         private static Reading Read(Reading previous, TrailProgress progress, Func<string> locate,
-            Func<string, string, int, Probe.ProcessResult> execute, DateTime now,
+            Func<string, string, int, Probe.ProcessResult> execute, DateTime now, Func<DateTime> utcNow,
             string key, string profile, string region, bool invalid, bool billing, string estimateKey)
         {
             bool estimateFromTrail = estimateKey != null;
@@ -193,7 +194,7 @@ namespace AIMeter
             if (estimateFromTrail && previous != null && previous.EstimateKey == estimateKey)
             {
                 result.CloudTrailCost = previous.CloudTrailCost;
-                result.TrailReadThroughUtc = previous.TrailReadThroughUtc;
+                result.TrailReadAtUtc = previous.TrailReadAtUtc;
             }
             progress.SetScope(estimateKey);
             string exe = locate();
@@ -211,7 +212,7 @@ namespace AIMeter
             bool denied = !cloudWatchOk && AccessDenied(err);
             MetricTotals trail = null;
             if (denied || (cloudWatchOk && estimateFromTrail))
-                trail = ReadCloudTrail(result, progress, execute, exe, profile, region, now, forUsage: denied);
+                trail = ReadCloudTrail(result, progress, execute, exe, profile, region, now, utcNow, forUsage: denied);
             MetricTotals totals;
             if (cloudWatchOk)
                 totals = ParseMetricData(r.Out, now);
@@ -236,6 +237,8 @@ namespace AIMeter
             else
             {
                 result.Live = CountUsage(totals, now);
+                // A manual or MCP refresh can join a read that was already running when it was requested.
+                result.Live.At = utcNow().ToLocalTime();
                 result.Live.Identity = (profile ?? "") + "|" + region;
             }
             return result;

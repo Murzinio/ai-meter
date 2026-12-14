@@ -689,6 +689,7 @@ namespace AIMeter
                 var pending = provider.Collect(probe);
                 Assert(pending.Refreshing && pending.Usage.Windows[0].RightText == "2", "A pending refresh lost the last reading.");
                 provider.InvalidateNetwork();
+                if (change == "same") now = now.AddSeconds(1);
                 if (change == "region") settings.AwsBedrockRegion = "eu-west-1";
                 if (change == "profile") settings.AwsBedrockProfile = "other-profile";
                 if (change == "day") now = now.AddDays(1);
@@ -708,6 +709,8 @@ namespace AIMeter
             Assert(calls == expectedCalls && fresh.Usage.Windows[1].RightText == (change == "same" ? "4" : "6"),
                 "The next read was duplicated or did not refresh immediately for the new settings.");
             Assert(trails == (change == "estimate" ? 1 : 0), "The background request used the wrong estimate mode.");
+            if (change == "same")
+                Assert(fresh.Usage.At >= now.ToLocalTime(), "A refresh that joined the running read received a pre-request timestamp.");
         }
 
         private static void ProcessResult()

@@ -26,7 +26,8 @@ namespace AIMeter
         }
 
         private static MetricTotals ReadCloudTrail(Reading reading, TrailProgress progress,
-            Func<string, string, int, Probe.ProcessResult> execute, string exe, string profile, string region, DateTime now, bool forUsage)
+            Func<string, string, int, Probe.ProcessResult> execute, string exe, string profile, string region,
+            DateTime now, Func<DateTime> utcNow, bool forUsage)
         {
             bool forEstimate = reading.EstimateKey != null;
             DateTime start = MonthStartUtc(now);
@@ -70,7 +71,7 @@ namespace AIMeter
                         if (progress.Invocations == null) progress.Invocations = new CloudTrailInvocations(now);
                         progress.Invocations.Merge(events);
                         progress.ReadThroughUtc = now;
-                        reading.TrailReadThroughUtc = now;
+                        reading.TrailReadAtUtc = utcNow();
                         reading.CloudTrailCost = progress.Invocations.EstimatedCost;
                         events = progress.Invocations;
                     }
