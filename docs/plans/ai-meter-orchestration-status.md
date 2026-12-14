@@ -1,6 +1,6 @@
 # Agent orchestration: status
 
-The working log for the [agent orchestration plan](agent-orchestration.md). Update it at the end of every working session. Record what was actually done, not what was planned. Keep test evidence short and free of secrets.
+This log covers the original [agent orchestration plan](agent-orchestration.md) and later work on delegation. The baseline and dated entries describe the builds tested at the time. For current behaviour see the [MCP guide](../MCP.md) and [delegation plugin](../../plugins/ai-meter/README.md).
 
 Allowed states: `planned`, `in_progress`, `blocked`, `in_review`, `merged`, `released`.
 - `merged` needs the commit on `main`.
@@ -15,8 +15,8 @@ Allowed states: `planned`, `in_progress`, `blocked`, `in_review`, `merged`, `rel
 | M2 Provider discovery | merged | [PR #21](https://github.com/dichiara19/ai-meter/pull/21), squash-merged as `4441b54` | `649bff3` / `048550f` | Rebased tree: 102 tests passed. CI `build` green (run 41470098975). Real NVIDIA and OpenRouter lists parsed | Live NVIDIA and Gemini reads with real keys: done 2026-11-02 (see the log). Neither catalogue states tool support, so neither gives candidates yet |
 | M3 Execution candidates | merged | [PR #22](https://github.com/dichiara19/ai-meter/pull/22), squash-merged as `79c28c2` | `4441b54` / `2b2d967` | Rebased tree: 108 tests passed. CI `build` green (run 41471025123). Live agent scan on the test PC | — |
 | M4 Dispatch descriptions and capacity leases | merged | [PR #26](https://github.com/dichiara19/ai-meter/pull/26), squash-merged as `ba8d1e3`; ADR 0002 as [PR #23](https://github.com/dichiara19/ai-meter/pull/23), `830837b` | `830837b` / `e52285d` | Rebased tree: 114 tests passed. CI `build` green (run 41475549785). Pi and OpenCode in WSL started from Windows with AI Meter's descriptions, live | — |
-| M5 Claude Code and Codex plugins | in_review | [PR #27](https://github.com/dichiara19/ai-meter/pull/27), `feat/coordinator-plugins` | `ba8d1e3` / see PR | `node --test`: 18 passed on Windows and in WSL; `tests/run.ps1` 114 passed. Live: Windows and WSL, Pi and OpenCode, read-only, `modify`, cancel; Claude Code 2.1.316 in WSL through the plugin; Pi against an AI Meter built from #30 (distribution, warnings, prices); cost measured | A task driven by Codex's own model, coordinators on native Windows and the interactive screens: **NOT RUN**. Merge after #29 and #30 (conflict in `docs/MCP.md`, steps order) |
-| M6 Stabilisation and release candidate | planned | — | — | — | Needs M1–M5, #28, #29, #30 and #25. Version `0.10.0-rc.1`, then `0.10.0` for the first Store submission |
+| M5 Claude Code and Codex plugins | released | [PR #27](https://github.com/dichiara19/ai-meter/pull/27) | `ba8d1e3` / merged as `0e02ff3` | `node --test`: 18 passed on Windows and in WSL; `tests/run.ps1` 114 passed. Live: Windows and WSL, Pi and OpenCode, read-only, `modify`, cancel; Claude Code 2.1.316 in WSL through the plugin; Pi against an AI Meter built from #30 (distribution, warnings, prices); cost measured | A task driven by Codex's own model, coordinators on native Windows and the interactive screens: **NOT RUN** during M5 |
+| M6 Stabilisation and release candidate | released | [RC](https://github.com/dichiara19/ai-meter/releases/tag/v0.10.0-rc.1) and [stable](https://github.com/dichiara19/ai-meter/releases/tag/v0.10.0) | `130a351` / `68e1600` | Tagged `v0.10.0-rc.1` and `v0.10.0` | — |
 
 ## Baseline (verified 2026-11-02)
 
