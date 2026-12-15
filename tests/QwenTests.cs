@@ -207,7 +207,7 @@ namespace AIMeter
             string cli = Path.Combine(folder, "bl.cmd"), calls = Path.Combine(folder, "calls.txt");
             File.WriteAllText(cli, "@echo run>>\"%~dp0calls.txt\"\r\n@ping -n 3 127.0.0.1 >nul\r\n@echo {\"hasQuotaData\":true,\"per1MonthPercentage\":0.5,\"per1MonthResetTime\":1799337600000}\r\n");
             bool savedEnabled = Settings.Current.QwenEnabled;
-            var finished = new AutoResetEvent(false);
+            var finished = new ManualResetEvent(false);
             var qwen = new QwenProvider { LocateCli = () => cli };
             try
             {

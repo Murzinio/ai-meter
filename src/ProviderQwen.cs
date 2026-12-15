@@ -107,7 +107,7 @@ namespace AIMeter
         /// <summary>
         /// Runs bl once (token-plan, then coding-plan when token-plan gave no windows); its own console ticket
         /// answers, AI Meter's none. Probe.Run gives null when bl cannot start or does not finish: either way the
-        /// last reading is kept, aged into a cached one, and the card says bl did not answer.
+        /// last reading is kept, aged into a cached one; with no reading to keep, the card says bl did not answer.
         /// </summary>
         internal static Reading Read(string exe, Usage last)
         {
