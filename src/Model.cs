@@ -202,6 +202,8 @@ namespace AIMeter
         /// </summary>
         public Catalogue Catalogue;
         public string Notice;     // Connection status message, when needed.
+        /// <summary>A slow read of this service is running in the background (BackgroundRead): a refresh waits for it.</summary>
+        public bool Refreshing;
         public bool NeedsLogin;
         public bool CanSignIn;    // Whether the notice offers a sign-in action managed by AI Meter.
         /// <summary>

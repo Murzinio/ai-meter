@@ -74,6 +74,7 @@ namespace AIMeter
             GgufHeaderTests.Register(Test);
             LocalServerTests.Register(Test);
             ProcessTableTests.Register(Test);
+            BackgroundReadTests.Register(Test);
             LogoTests.Register(Test);
             TouchTests.Register(Test);
             FullScreenTests.Register(Test);
