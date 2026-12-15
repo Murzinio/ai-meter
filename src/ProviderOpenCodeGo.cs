@@ -35,7 +35,13 @@ namespace AIMeter
             if (exe != versionedExe || writeTime != versionedWriteTime)
             {
                 string version = Probe.Run(exe, "--version", 3000, Encoding.UTF8, true);
-                var match = Regex.Match(version ?? "", @"(?:^|\s)v?(\d+)\.\d+\.\d+");
+                Match match;
+                try
+                {
+                    match = Regex.Match(version ?? "", @"(?:^|\s)v?(\d+)\.\d+\.\d+",
+                        RegexOptions.None, ServiceDefinition.PatternTimeout);
+                }
+                catch (RegexMatchTimeoutException) { return new Reading { Status = Status.Failed }; }
                 if (!match.Success) return new Reading { Status = Status.Failed };
                 supported = match.Groups[1].Value == "2";
                 versionedExe = exe;
