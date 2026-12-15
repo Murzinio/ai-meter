@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
 
 namespace AIMeter
 {
@@ -26,6 +30,7 @@ namespace AIMeter
             test("Qwen per1Day window maps to daily short", Per1Day);
             test("Qwen malformed JSON gives no windows and never throws", Malformed);
             test("Qwen detection finds the bl CLI on PATH", Detection);
+            test("Qwen refresh while bl runs joins that read and runs bl once", BackgroundRefreshJoins);
         }
 
         private static void Assert(bool condition, string message)
@@ -192,6 +197,42 @@ namespace AIMeter
             Assert(detected == (QwenProvider.CliPath() != null), "Detected flag disagrees with CliPath.");
             string path = QwenProvider.CliPath();
             if (detected) Assert(path != null && path.Length > 0, "Detected true but path empty.");
+        }
+
+        /// <summary>Qwen with a stand-in bl that notes each run, takes about two seconds and answers with a monthly ratio of 0.5.</summary>
+        private static void BackgroundRefreshJoins()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "AIMeter-qwen-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string cli = Path.Combine(folder, "bl.cmd"), calls = Path.Combine(folder, "calls.txt");
+            File.WriteAllText(cli, "@echo run>>\"%~dp0calls.txt\"\r\n@ping -n 3 127.0.0.1 >nul\r\n@echo {\"hasQuotaData\":true,\"per1MonthPercentage\":0.5,\"per1MonthResetTime\":1799337600000}\r\n");
+            bool savedEnabled = Settings.Current.QwenEnabled;
+            var finished = new AutoResetEvent(false);
+            var qwen = new QwenProvider { LocateCli = () => cli };
+            try
+            {
+                Settings.Current.QwenEnabled = true;
+                NetworkBackoff.Clear();
+                var collector = new Collector(Settings.Current, new List<Provider> { qwen }, () => finished.Set());
+                Assert(Card(collector).Refreshing, "The periodic read did not start in the background.");
+                qwen.InvalidateNetwork();   // A refresh asked for while the read runs.
+                Assert(finished.WaitOne(15000), "The read did not end.");
+                var card = Card(collector);
+                Assert(!card.Refreshing && card.Usage != null, "The refresh started a second read after the first ended.");
+                Assert(Math.Abs(card.Usage.Windows[0].Used - 50) < 1e-9, "The background read did not give the monthly window.");
+                Assert(File.ReadAllLines(calls).Length == 1, "bl ran " + File.ReadAllLines(calls).Length + " times for one refresh.");
+            }
+            finally
+            {
+                finished.WaitOne(15000);   // A further read, if one started, ends before its folder goes.
+                Settings.Current.QwenEnabled = savedEnabled;
+                try { Directory.Delete(folder, true); } catch (IOException) { }
+            }
+        }
+
+        private static ProviderState Card(Collector collector)
+        {
+            return collector.Collect(true, false).Providers.Single(p => p.Id == "qwen");
         }
     }
 }

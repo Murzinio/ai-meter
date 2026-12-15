@@ -17,14 +17,23 @@ namespace AIMeter
     /// </summary>
     internal sealed class QwenProvider : Provider
     {
+        /// <summary>What one run of bl found, built off the collection thread and published whole.</summary>
+        internal sealed class Reading
+        {
+            public Usage Live;          // The last good reading, kept across runs that gave none.
+            public bool CliMissing;
+            public bool NeedLogin;
+            public bool Failed;         // This run gave no answer: bl could not start, timed out or printed an error.
+        }
+
         private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
         private static readonly Regex TokenPlanPattern = new Regex(@"^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$", RegexOptions.None, RegexTimeout);
 
-        private Usage live;
-        private bool cliMissing;
-        private bool needLogin;
-        private bool failed;
+        // bl runs Node and can take up to 30 seconds per command (two commands), so it runs in the background.
+        private readonly BackgroundRead<Reading> reading = new BackgroundRead<Reading>("qwen");
+        internal Func<string> LocateCli = CliPath;   // Replaced by tests with a stand-in CLI.
         private DateTime fetchedAt = DateTime.MinValue;
+        private readonly object due = new object();   // Orders a refresh request against the start of a read.
 
         public override string Id { get { return "qwen"; } }
 
@@ -52,47 +61,76 @@ namespace AIMeter
             return CliPath() != null;
         }
 
-        public override void InvalidateNetwork() { fetchedAt = DateTime.MinValue; }
+        /// <summary>
+        /// A refresh asked for while a read is running joins that read, which is recorded here rather than at the next
+        /// collection: the read may end before then, and its answer, which arrives after the request, is the one asked for.
+        /// </summary>
+        public override void InvalidateNetwork()
+        {
+            lock (due) { if (!reading.Busy) fetchedAt = DateTime.MinValue; }
+        }
 
         public override ProviderState Collect(Probe p)
         {
             var st = new ProviderState { Id = "qwen", Name = "Alibaba \u00b7 Qwen Token Plan" };
             double interval = p.SavingPower ? 30 : 10;
-            if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval && NetworkBackoff.Ready("qwen"))
+            // The lock covers only the refresh state and the claim on the read; finding bl is left to the read.
+            lock (due)
             {
-                fetchedAt = DateTime.Now;
-                Refresh();
+                if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval && NetworkBackoff.Ready("qwen"))
+                {
+                    // The last reading is taken once the read owns the slot, so a read that ended just before is not lost.
+                    Func<Reading> read = () =>
+                    {
+                        var previous = reading.Latest;
+                        return Read(LocateCli(), previous == null ? null : previous.Live);
+                    };
+                    // A read already running, such as the periodic one when a refresh is asked for, is the read asked
+                    // for: its answer arrives after the request, and starting another would run bl twice.
+                    if (reading.Busy || reading.Start(p, read)) fetchedAt = DateTime.Now;
+                }
             }
-            if (live != null) st.Usage = (DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live;
-            if (cliMissing) st.Notice = L.T("Install bailian-cli to see your Qwen usage");
-            else if (needLogin) { st.NeedsLogin = true; st.Notice = L.T("Run 'bl auth login --oauth --console-site international' to see your Qwen usage"); }
-            else if (failed && live == null) st.Notice = L.T("The bailian-cli could not read your Qwen usage: run 'bl usage token-plan --output json' to see why");
+            st.Refreshing = reading.Busy;
+            var r = reading.Latest;
+            if (r == null)
+            {
+                if (st.Refreshing) st.Notice = L.T("Waiting for the first update");
+                return st;
+            }
+            if (r.Live != null) st.Usage = (DateTime.Now - r.Live.At).TotalMinutes > interval + 2 ? r.Live.AsCache() : r.Live;
+            if (r.CliMissing) st.Notice = L.T("Install bailian-cli to see your Qwen usage");
+            else if (r.NeedLogin) { st.NeedsLogin = true; st.Notice = L.T("Run 'bl auth login --oauth --console-site international' to see your Qwen usage"); }
+            else if (r.Failed && r.Live == null) st.Notice = L.T("The bailian-cli could not read your Qwen usage: run 'bl usage token-plan --output json' to see why");
             return st;
         }
 
-        internal void Refresh()
+        /// <summary>
+        /// Runs bl once (token-plan, then coding-plan when token-plan gave no windows); its own console ticket
+        /// answers, AI Meter's none. Probe.Run gives null when bl cannot start or does not finish: either way the
+        /// last reading is kept, aged into a cached one, and the card says bl did not answer.
+        /// </summary>
+        internal static Reading Read(string exe, Usage last)
         {
-            string exe = CliPath();
-            cliMissing = exe == null;
-            needLogin = false;
-            failed = false;
-            if (cliMissing) return;
+            var r = new Reading { Live = last };
+            r.CliMissing = exe == null;
+            if (r.CliMissing) return r;
 
             string tokenJson = Probe.Run(exe, "usage token-plan --output json", 30000, Encoding.UTF8);
-            if (IsNeedLogin(tokenJson)) { needLogin = true; return; }
+            if (IsNeedLogin(tokenJson)) { r.NeedLogin = true; return r; }
             Usage fromToken = Parse(tokenJson);
-            if (fromToken != null) { live = fromToken; return; }
+            if (fromToken != null) { r.Live = fromToken; return r; }
 
             // Token-plan gave no windows (empty {}, hasQuotaData false, empty stdout, or non-JSON error).
             // Note: Probe.Run discards stderr, so a ConsoleNeedLogin on stderr appears here as empty stdout
-            // and ends up as `failed` below rather than `needLogin`; the `failed` notice still directs the
+            // and ends up as `Failed` below rather than `NeedLogin`; the failed notice still directs the
             // user to run bl manually to see why.
             string codingJson = Probe.Run(exe, "usage coding-plan --output json", 30000, Encoding.UTF8);
-            if (IsNeedLogin(codingJson)) { needLogin = true; return; }
+            if (IsNeedLogin(codingJson)) { r.NeedLogin = true; return r; }
             Usage fromCoding = Parse(codingJson);
-            if (fromCoding != null) { live = fromCoding; return; }
+            if (fromCoding != null) { r.Live = fromCoding; return r; }
 
-            failed = true;
+            r.Failed = true;
+            return r;
         }
 
         private static bool IsNeedLogin(string json)
