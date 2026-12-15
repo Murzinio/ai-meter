@@ -70,6 +70,7 @@ namespace AIMeter
             UpdateTests.Register(Test);
             ValueTests.Register(Test);
             LocalMemoryTests.Register(Test);
+            GpuCardTests.Register(Test);
             LocalEngineTests.Register(Test);
             GgufHeaderTests.Register(Test);
             LocalServerTests.Register(Test);

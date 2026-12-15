@@ -117,7 +117,7 @@ namespace AIMeter
             long gb = 1L << 30;
             var p = new ProviderState
             {
-                Id = "local", Running = true, GpuUsed = 7 * gb, GpuTotal = 8 * gb, RamUsed = 28 * gb, RamTotal = 32 * gb, WslUsed = 13 * gb, WslTotal = 16 * gb, WslHeld = 12 * gb,
+                Id = "local", Running = true, GpuUsed = 7 * gb, GpuTotal = 8 * gb, GpuModels = 6 * gb, RamUsed = 28 * gb, RamTotal = 32 * gb, WslUsed = 13 * gb, WslTotal = 16 * gb, WslHeld = 12 * gb,
                 Models = new List<LocalModel>
                 {
                     new LocalModel { Name = "a", Where = "WSL", Ram = 11 * gb, Vram = 6 * gb },
