@@ -45,21 +45,21 @@ Run the regression tests with `powershell -NoProfile -Sta -ExecutionPolicy Bypas
 - Add the translations to `src/StringsTable.cs` (or `src/StringsHistory.cs` for history features) for the other five languages. If you can't, say so in the pull request and we'll fill them in.
 
 **Privacy rules** (non-negotiable)
-- **No telemetry.** No analytics and no update checks.
-- **Network only to the service's own usage endpoint**, and only for services the user turned on. Local models use `127.0.0.1` only, with requests that never load a model.
+- **No telemetry.** Do not add analytics or update checks. The existing GitHub release check is optional and disabled in the Store build.
+- **Usage requests** go only to the service's own endpoint and only for services the user turned on. Keep model catalogue and metadata requests within the [documented destinations](README.md#network-connections-and-local-data). Query local models only on `127.0.0.1` and check for side effects such as loading a model or keeping it awake.
 - **Never refresh, store or send another app's tokens** anywhere but to that service. Never read browser cookies.
-- **Saved API keys** are encrypted with Windows Data Protection.
+- **Saved API keys** in AI Meter's own store are encrypted with Windows Data Protection. See the separate consent and storage rules for managed Pi below.
 
 **Delegating tasks** (preview, see [ADR 0001](docs/adr/0001-optional-agent-orchestration.md) and [ADR 0002](docs/adr/0002-delegation-through-coordinator-plugins.md))
 
 Delegation does not loosen the rules above. AI Meter chooses where a task runs and keeps capacity leases. Coordinator plugins in `plugins/` run the coding agent the user already has, such as Pi or OpenCode. Work on it must keep these limits:
-- **AI Meter executes nothing.** It starts no agent, and it never installs one.
-- **Keys.** It never sends a key to an agent, or to any host other than that key's own service. An agent's model requests use the agent's own sign-in. Permission to find keys covers monitoring only.
+- **The plugin starts delegated agents.** Only the user can install [managed Pi](docs/MCP.md#managed-pi) through Settings. No MCP call installs an agent.
+- **Keys.** Permission to find keys covers monitoring only. Agents use their own sign-in. Copying a key into managed Pi's plain-text `auth.json` requires separate consent for that service. The plugin reads the file to redact keys from job output.
 - **What MCP returns.** MCP tools never return keys, tokens or account identities. Dispatch descriptions never contain the task text or a shell string.
 - **What is stored.** Leases hold only pool, model, agent, times and outcome counters: never task text, code, logs or keys. Nothing from delegation goes into the usage history.
 - **Code.** The core stays C# 5 with no NuGet or Node. The plugins are separate, use what their coordinator's plugins use, and are not built into the app.
 - **Plugin defaults.** Tasks are read-only. A task that changes a repository runs in a new worktree and is never merged automatically.
-- **Plugin tests.** `node --test plugins/ai-meter/tests/delegate.test.mjs` runs the plugin against a fake AI Meter and fake agents, on Windows and Linux in CI. The plugin uses only Node's standard library.
+- **Plugin tests.** `node --test plugins/ai-meter/tests/delegate.test.mjs plugins/ai-meter/tests/plan.test.mjs` runs the plugin against a fake AI Meter and fake agents, on Windows and Linux in CI. The plugin uses only Node's standard library.
 
 The roadmap and its status are in [docs/plans](docs/plans/agent-orchestration.md).
 

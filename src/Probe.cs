@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace AIMeter
 {
@@ -20,6 +21,8 @@ namespace AIMeter
         public Dictionary<uint, string> Procs = new Dictionary<uint, string>();
         public bool AllowNetwork;
         public bool SavingPower;
+        /// <summary>Called from a pool thread when a provider's BackgroundRead ends, so that the new reading is shown at once.</summary>
+        public Action ReadFinished;
         private readonly Dictionary<uint, string> pathByPid = new Dictionary<uint, string>();
         private readonly Dictionary<string, CacheEntry> cache = new Dictionary<string, CacheEntry>(StringComparer.OrdinalIgnoreCase);
         private bool wslUp, vmSeen;
@@ -272,7 +275,13 @@ namespace AIMeter
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        /// <summary>Runs a program without a window and returns its output (null if it fails or times out).</summary>
+        /// <summary>
+        /// Runs a program without a window and returns its output (null if it fails or times out). The time limit
+        /// covers both the program's exit and the end of its output, which a process it started can hold open after
+        /// it has exited. When the time runs out the program and every process it started are ended: a command-line
+        /// tool behind a .cmd shim is cmd.exe running node.exe, and ending only cmd.exe would leave node.exe running.
+        /// A process started in the instant between the program's start and its joining the job is not ended.
+        /// </summary>
         public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding)
         {
             try
@@ -283,16 +292,27 @@ namespace AIMeter
                     RedirectStandardOutput = true, RedirectStandardError = true,
                 };
                 if (outputEncoding != null) psi.StandardOutputEncoding = outputEncoding;
+                var clock = Stopwatch.StartNew();
                 using (var p = Process.Start(psi))
                 {
-                    var outTask = p.StandardOutput.ReadToEndAsync();
-                    p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch (InvalidOperationException) { } return null; }
-                    return outTask.Result;
+                    IntPtr job = Native.JobFor(p);
+                    try
+                    {
+                        var outTask = p.StandardOutput.ReadToEndAsync();
+                        var errTask = p.StandardError.ReadToEndAsync();
+                        bool finished = p.WaitForExit(timeoutMs)
+                            && Task.WaitAll(new Task[] { outTask, errTask }, Math.Max(0, timeoutMs - (int)clock.ElapsedMilliseconds));
+                        if (finished) return outTask.Result;
+                        if (job != IntPtr.Zero) Native.EndJob(job);
+                        else try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                        return null;
+                    }
+                    finally { Native.CloseJob(job); }
                 }
             }
             catch (System.ComponentModel.Win32Exception) { return null; }
             catch (InvalidOperationException) { return null; }
+            catch (AggregateException) { return null; }   // Reading the output failed.
         }
     }
 
@@ -316,18 +336,19 @@ namespace AIMeter
         private readonly HashSet<string> failing = new HashSet<string>();   // Providers whose last read threw, already logged.
         private readonly Dictionary<string, string> names = new Dictionary<string, string>();   // Card names from the last good reads.
 
-        public Collector(Settings settings)
+        /// <param name="readFinished">Called from a pool thread when a slow read ends, to collect again and show it.</param>
+        public Collector(Settings settings, Action readFinished)
         {
-            probe = new Probe(settings);
+            probe = new Probe(settings) { ReadFinished = readFinished };
             providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider() };
             foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d));
             providers.Add(new LocalProvider(settings));
         }
 
         /// <summary>A collector of the given providers only, for tests.</summary>
-        internal Collector(Settings settings, List<Provider> providers)
+        internal Collector(Settings settings, List<Provider> providers, Action readFinished = null)
         {
-            probe = new Probe(settings);
+            probe = new Probe(settings) { ReadFinished = readFinished };
             this.providers = providers;
         }
 

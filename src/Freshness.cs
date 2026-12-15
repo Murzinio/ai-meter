@@ -68,8 +68,10 @@ namespace AIMeter
 
         /// <summary>
         /// Read the given providers again (network ids), or only re-read local state when the list is empty, and wait
-        /// up to timeout for the collection. Returns the current snapshot unchanged when collection is paused, when
-        /// every provider was skipped, or, marked TimedOut, when the collection did not finish in time.
+        /// up to timeout for the collection and for the providers' reads in the background. Returns the current snapshot
+        /// unchanged when collection is paused, when every provider was skipped, or, marked TimedOut, when the
+        /// collection did not finish in time. When only reads in the background are still running at the deadline,
+        /// returns the newest snapshot with those providers in Pending.
         /// </summary>
         public RefreshResult Request(IEnumerable<string> networkIds, bool catalogues, Snapshot current, TimeSpan timeout)
         {
@@ -94,7 +96,7 @@ namespace AIMeter
                     if (until > now) { result.Skipped[id] = "backoff"; result.RetryAt[id] = until; continue; }
                     if (requestedAt.TryGetValue(Key(id, catalogues), out previous) && (now - previous).TotalSeconds < MinimumSeconds)
                     {
-                        if (published == null || published.Taken < previous)
+                        if (published == null || published.Taken < previous || Refreshing(published, id))
                             result.AskedAt[id] = previous;   // A read is already on its way: wait for it too.
                         else
                         {
@@ -120,16 +122,28 @@ namespace AIMeter
             DateTime deadline = DateTime.UtcNow + timeout;
             lock (sync)
             {
-                while (published == null || published.Taken < result.RequestedAt)
+                // A service read in the background answers in a later snapshot than the one its read started in.
+                while (published == null || published.Taken < result.RequestedAt || result.AskedAt.Keys.Any(id => Refreshing(published, id)))
                 {
                     int left = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
-                    if (left <= 0) { result.TimedOut = true; return result; }
+                    if (left <= 0)
+                    {
+                        if (published == null || published.Taken < result.RequestedAt) { result.TimedOut = true; return result; }
+                        // The collection ended but some reads are still running: the others' new readings count.
+                        foreach (var id in result.AskedAt.Keys.Where(id => Refreshing(published, id))) result.Pending.Add(id);
+                        break;
+                    }
                     if (paused()) { result.Paused = true; return result; }
                     Monitor.Wait(sync, Math.Min(left, 1000));
                 }
                 result.Snapshot = published;
             }
             return result;
+        }
+
+        private static bool Refreshing(Snapshot snapshot, string id)
+        {
+            return snapshot.Providers.Any(p => p.Refreshing && string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>Usage and free-model lists are read on separate timers, so their requests are tracked apart.</summary>
@@ -141,7 +155,9 @@ namespace AIMeter
     {
         public Snapshot Snapshot;
         public DateTime RequestedAt = DateTime.MinValue;   // The collection awaited started after this; MinValue when none was.
-        public bool TimedOut, Paused;
+        public bool TimedOut, Paused;   // TimedOut: the collection itself did not finish in time.
+        /// <summary>Providers whose read in the background had not ended by the deadline; the snapshot has the others' new readings.</summary>
+        public readonly HashSet<string> Pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         /// <summary>Provider id to the time its read was requested, by this caller or by one it joined.</summary>
         public readonly Dictionary<string, DateTime> AskedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         /// <summary>Provider id to the reason it was not read again: "backoff", "too_soon" or "paused".</summary>

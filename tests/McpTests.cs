@@ -20,6 +20,10 @@ namespace AIMeter
             test("Concurrent MCP refreshes share one collection", RefreshShared);
             test("A call after a refresh sees the new reading before the surfaces apply it", RefreshThenRead);
             test("An MCP refresh respects Retry-After, the minimum interval, pauses and its timeout", RefreshLimits);
+            test("A service still reading in the background at the deadline is reported as timed out, alone", RefreshPending);
+            test("A refresh before the first reading waits for the service asked for while it reads in the background", ColdStartPending);
+            test("A refresh before the first reading that runs out of time reports only the services still reading as timed out", ColdStartPartlyPending);
+            test("A refresh before the first reading whose time ends with that reading reports the services still reading as timed out", ColdStartNoTimeLeft);
             test("suggest_service reports unknown room as unknown and ranks it after known room", SuggestUnknown);
             test("Retry-After is read as seconds or an HTTP date and capped", RetryAfter);
             test("MCP relay and pipe carry requests from a separate process", Relay);
@@ -284,6 +288,75 @@ namespace AIMeter
             Assert(Json.Str(Fresh(CallTool(server, "get_limits", "{\"refresh\":true}"), "claude"), "refresh") == "refreshed", "The first refresh failed.");
             var next = Fresh(CallTool(server, "get_limits", "{\"refresh\":true}"), "claude");
             Assert(Json.Str(next, "refresh") == "cached", "The next call used the older snapshot: " + Json.Str(next, "refresh"));
+        }
+
+        private static void RefreshPending()
+        {
+            NetworkBackoff.Clear();
+            // The collection ends, but Claude's read in the background does not.
+            var worker = new FakeWorker(() => { var s = OldClaude(); s.Providers[0].Refreshing = true; return s; });
+            var snap = OldClaude();
+            var server = new McpServer(() => snap, () => false, worker.Gate, TimeSpan.FromMilliseconds(800));
+            var limits = CallTool(server, "get_limits", "{\"refresh\":true}");
+            Assert(Json.Str(Fresh(limits, "claude"), "refresh") == "timed_out", "A read still running was reported as " + Json.Str(Fresh(limits, "claude"), "refresh") + ".");
+            Assert(Json.Str(Fresh(limits, "openrouter"), "refresh") == "cached", "A service not being read was reported as timed out.");
+        }
+
+        private static void ColdStartPending()
+        {
+            NetworkBackoff.Clear();
+            // The first collection starts Claude's read in the background and still has only an old reading.
+            int collections = 0;
+            var worker = new FakeWorker(() =>
+            {
+                if (Interlocked.Increment(ref collections) > 1) return Fixture();
+                var s = OldClaude();
+                s.Providers[0].Refreshing = true;
+                return s;
+            });
+            Snapshot none = null;
+            var server = new McpServer(() => none, () => false, worker.Gate, TimeSpan.FromSeconds(5));
+            var claude = Fresh(CallTool(server, "get_limits", "{\"service\":\"claude\",\"refresh\":true}"), "claude");
+            Assert(Json.Str(claude, "refresh") == "refreshed", "A refresh at start returned while the service was still reading: " + Json.Str(claude, "refresh") + ".");
+            Assert(worker.Collections == 2, worker.Collections + " collections, not the first and the one with the read.");
+        }
+
+        private static void ColdStartPartlyPending()
+        {
+            NetworkBackoff.Clear();
+            // The first collection has Claude's new reading and OpenRouter still reading; the next one comes too late.
+            int collections = 0;
+            var worker = new FakeWorker(() =>
+            {
+                if (Interlocked.Increment(ref collections) > 1) Thread.Sleep(3000);
+                var s = Fixture();
+                s.Providers[1].Refreshing = true;
+                // Taken before the wait for OpenRouter is asked for, which the clock's 15 ms ticks could otherwise merge.
+                if (collections == 1) s.Taken = DateTime.Now.AddMilliseconds(-100);
+                return s;
+            });
+            Snapshot none = null;
+            var server = new McpServer(() => none, () => false, worker.Gate, TimeSpan.FromSeconds(1));
+            var limits = CallTool(server, "get_limits", "{\"refresh\":true}");
+            Assert(Json.Str(Fresh(limits, "claude"), "refresh") == "refreshed", "A service read in the first collection was reported as " + Json.Str(Fresh(limits, "claude"), "refresh") + ".");
+            Assert(Json.Str(Fresh(limits, "openrouter"), "refresh") == "timed_out", "A service still reading was reported as " + Json.Str(Fresh(limits, "openrouter"), "refresh") + ".");
+        }
+
+        private static void ColdStartNoTimeLeft()
+        {
+            NetworkBackoff.Clear();
+            // The first snapshot is there at once and uses up the whole time: OpenRouter is still reading in it.
+            var worker = new FakeWorker(() => { Thread.Sleep(3000); return Fixture(); });
+            var first = Fixture();
+            first.Taken = DateTime.Now.AddSeconds(10);
+            first.Providers[0].Usage.At = first.Taken;
+            first.Providers[1].Refreshing = true;
+            worker.Gate.Publish(first);
+            Snapshot none = null;
+            var server = new McpServer(() => none, () => false, worker.Gate, TimeSpan.Zero);
+            var limits = CallTool(server, "get_limits", "{\"refresh\":true}");
+            Assert(Json.Str(Fresh(limits, "openrouter"), "refresh") == "timed_out", "A service still reading with no time left was reported as " + Json.Str(Fresh(limits, "openrouter"), "refresh") + ".");
+            Assert(Json.Str(Fresh(limits, "claude"), "refresh") == "refreshed", "A service read in the first snapshot was reported as " + Json.Str(Fresh(limits, "claude"), "refresh") + ".");
         }
 
         private static void RefreshLimits()
