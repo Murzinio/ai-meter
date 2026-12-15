@@ -19,6 +19,7 @@ namespace AIMeter
     internal sealed class DefinedProvider : Provider
     {
         private readonly ServiceDefinition D;
+        private readonly Func<OpenCodeGo.Reading> readOpenCodeGo;
         private Usage live;
         private object usageDoc;   // The last usage answer, for free-model limits the service reports in it.
         private string plan;
@@ -26,11 +27,19 @@ namespace AIMeter
         private string problem;   // Authentication notice shown when access is missing or expired.
         private string problemFix;   // What the notice's link opens: see ProviderState.Fix.
         private string credentialScope, spendScope;
+        private bool openCodeReadFailed;
+        private bool usingOpenCodeSignIn;
         private Catalogue catalogue;
         private DateTime freeNextFetch = DateTime.MinValue;
         private const double FreeModelsRetryMinutes = 15;
 
-        public DefinedProvider(ServiceDefinition d) { D = d; }
+        public DefinedProvider(ServiceDefinition d) : this(d, OpenCodeGo.Read) { }
+
+        internal DefinedProvider(ServiceDefinition d, Func<OpenCodeGo.Reading> openCodeReader)
+        {
+            D = d;
+            readOpenCodeGo = openCodeReader;
+        }
 
         public override string Id { get { return D.Id; } }
         public override bool Enabled(Settings s) { return s.ServiceOn(D); }
@@ -59,13 +68,15 @@ namespace AIMeter
             // Rows kept from an earlier answer end at their reset, whether or not another answer has arrived since.
             if (live != null && live.Idle) live.Windows.RemoveAll(w => !(w.ResetsAt > DateTime.Now));
             if (D.OffPeak != null) st.OffPeak = D.OffPeak.Evaluate(DateTime.UtcNow, TimeZoneInfo.Local);
-            if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
+            if (live != null) st.Usage = Decorate(openCodeReadFailed || (DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             if (problem != null && live == null)
             {
                 st.NeedsLogin = true;
                 st.Notice = L.T(problem);
                 st.Fix = problemFix;
             }
+            else if (openCodeReadFailed && live == null)
+                st.Notice = L.T("Could not read usage from OpenCode. AI Meter will retry.");
             return st;
         }
 
@@ -384,11 +395,25 @@ namespace AIMeter
         private void Fetch(Dictionary<string, object> req)
         {
             string token = Token();
-            if (token == null)
+            OpenCodeGo.Reading openCode = null;
+            openCodeReadFailed = false;
+            if (token == null && D.Id == "opencode-go" && D.Origin == "built-in")
+                openCode = readOpenCodeGo();
+            string localAnswer = openCode != null ? openCode.Json : null;
+            if (openCode != null && openCode.Status == OpenCodeGo.Status.Failed)
+            {
+                // A temporary CLI failure cannot turn an older API-key or different workspace reading into local usage.
+                if (!usingOpenCodeSignIn || (openCode.Workspace != null && credentialScope != OpenCodeScope(openCode))) live = null;
+                problem = null;
+                openCodeReadFailed = true;
+                return;
+            }
+            if (token == null && localAnswer == null)
             {
                 problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
                 problemFix = null;
                 live = null;
+                usageDoc = null;
                 spend = null;
                 return;
             }
@@ -412,7 +437,7 @@ namespace AIMeter
                 spend = null;
                 return;
             }
-            string scope = SpendTracker.Scope(D.Id, token, "");
+            string scope = localAnswer != null ? OpenCodeScope(openCode) : SpendTracker.Scope(D.Id, token, "");
             if (scope != credentialScope)
             {
                 credentialScope = scope;
@@ -423,9 +448,10 @@ namespace AIMeter
                 moreCredentials.Clear();
                 moreBlocked.Clear();
             }
+            usingOpenCodeSignIn = localAnswer != null;
             try
             {
-                string text = Send(req, token);
+                string text = localAnswer ?? Send(req, token);
                 SaveRaw("-usage-raw.json", text);
                 var doc = Json.ParseAny(text);
                 // GraphQL APIs report failures, such as a missing permission, in a 200 answer: "error" is their path.
@@ -460,12 +486,18 @@ namespace AIMeter
                 NetworkBackoff.Note(D.Id, e);
                 if (Refused(e))
                 {
-                    problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "The API key was not accepted: check it in Settings" : "Sign-in expired: sign in again");
+                    problem = Json.Str(D.Auth, "refusedNotice") ?? Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "The API key was not accepted: check it in Settings" : "Sign-in expired: sign in again");
                     problemFix = null;
                     live = null;
+                    usageDoc = null;
                 }
             }
             catch (IOException) { }
+        }
+
+        private string OpenCodeScope(OpenCodeGo.Reading reading)
+        {
+            return SpendTracker.Scope(D.Id, "opencode-workspace:" + reading.Workspace, "");
         }
 
         private readonly Dictionary<int, DateTime> moreBlocked = new Dictionary<int, DateTime>();
