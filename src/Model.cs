@@ -214,7 +214,8 @@ namespace AIMeter
         /// </summary>
         public string Fix;
         public List<LocalModel> Models;   // Loaded models, for local providers only.
-        public long GpuUsed, GpuTotal;    // GPU memory in bytes, for local providers only.
+        public long GpuUsed, GpuTotal;    // GPU memory in bytes of the card shown, for local providers only.
+        public long GpuModels;            // The models' part of GpuUsed, on that card alone.
         public long RamUsed, RamTotal;    // System memory of this PC in bytes, for local providers only.
         /// <summary>
         /// Memory of the WSL virtual machine: what it holds on Windows and, while the distribution runs, what is in
@@ -284,6 +285,8 @@ namespace AIMeter
         public long RamMapped;     // The part of Ram mapped from files, such as a model file its server maps; zero means none or unknown.
         public long Swapped;       // Memory of its process moved to swap; zero means none or unknown.
         public long GpuShared;     // System memory its process shares with the graphics card; zero means none or unknown.
+        /// <summary>The processes holding the model, to find the card it is on; null when unknown. Not shown.</summary>
+        internal List<uint> GpuHolders;
         public long FileSize;      // Size of the model file; zero means unknown.
         public int Context;        // Loaded context size in tokens; zero means unknown.
         public int ContextUsed;    // Tokens in the largest active request; zero means unknown.
@@ -353,7 +356,7 @@ namespace AIMeter
                 }
                 if (p.Catalogue != null) foreach (var m in p.Catalogue.Models) sb.Append(m.Id).Append(m.Expires);
                 foreach (var s in p.Sessions) sb.Append(s.Kind).Append(s.Title).Append(s.Status).Append(s.Model).Append(s.Note);
-                if (p.Models != null) sb.Append(p.GpuUsed >> 28).Append(p.RamUsed >> 28).Append(p.WslUsed >> 28).Append(p.WslHeld >> 28).Append(p.WslSwapUsed >> 28);
+                if (p.Models != null) sb.Append(p.GpuUsed >> 28).Append(p.GpuTotal >> 28).Append(p.GpuModels >> 28).Append(p.RamUsed >> 28).Append(p.WslUsed >> 28).Append(p.WslHeld >> 28).Append(p.WslSwapUsed >> 28);
                 if (p.Models != null)
                     foreach (var m in p.Models)
                     {

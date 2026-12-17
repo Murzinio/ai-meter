@@ -113,8 +113,13 @@ namespace AIMeter
             // GPU counters are read here, on the collection thread, and only when a server is active.
             if (running)
             {
-                st.GpuTotal = GpuMemory.Total;
-                st.GpuUsed = st.GpuTotal > 0 ? GpuMemory.Used : 0;
+                var card = GpuMemory.CardFor(models.Where(m => m.GpuHolders != null).SelectMany(m => m.GpuHolders));
+                if (card != null && card.Total > 0)
+                {
+                    st.GpuTotal = card.Total;
+                    st.GpuUsed = card.Used;
+                    st.GpuModels = ModelsOnCard(models, card, GpuMemory.CardCount);
+                }
                 HostMemory.Windows(out st.RamUsed, out st.RamTotal);
                 // What the WSL virtual machine holds is part of the PC's memory in use, whether or not a server runs in it.
                 st.WslHeld = p.WorkingSet(p.Procs.Where(kv => kv.Value == "vmmemwsl" || kv.Value == "vmmem").Select(kv => kv.Key));
@@ -780,20 +785,11 @@ namespace AIMeter
             if (s.Where != "Windows") return;
             var gpu = GpuMemory.ByProcess;
             var shared = GpuMemory.SharedByProcess;
+            ShareHolders(models, port => Holders(p, s, port));
             foreach (var m in AloneOnPort(models))
             {
-                if (m.Vram > 0 || m.Ram > 0) continue;   // The server's own figures stand.
-                uint holder = s.Pid;
-                if (m.Port != s.Port && !winPorts.TryGetValue(m.Port, out holder)) continue;
-                // The process and those it started (llama-swap's llama-server, LM Studio engines).
-                var pids = new HashSet<uint> { holder };
-                bool grew = true;
-                while (grew)
-                {
-                    grew = false;
-                    foreach (var kv in parents) if (pids.Contains(kv.Value) && pids.Add(kv.Key)) grew = true;
-                }
-                if (s.Kind == "lmstudio") foreach (var kv in p.Procs) if (kv.Value == "lm studio.exe") pids.Add(kv.Key);
+                if (m.GpuHolders == null || m.Vram > 0 || m.Ram > 0) continue;   // The server's own figures stand.
+                var pids = m.GpuHolders;
                 long vram = 0, v;
                 foreach (var pid in pids) if (gpu.TryGetValue(pid, out v)) vram += v;
                 m.Vram = vram;
@@ -803,6 +799,57 @@ namespace AIMeter
                 if (m.Ram > 0) m.RamOrigin = MemoryOrigin.Measured;
                 m.GpuShared = SharedWithCard(shared, pids, physicalMemory);
             }
+        }
+
+        /// <summary>
+        /// Gives every model the processes of the server on its port, found once per port. Models sharing a port share
+        /// them: their memory cannot be split between them, but it tells which card they are on.
+        /// </summary>
+        internal static void ShareHolders(IEnumerable<LocalModel> models, Func<int, List<uint>> holdersOf)
+        {
+            var byPort = new Dictionary<int, List<uint>>();
+            foreach (var m in models.Where(x => x.Port > 0))
+            {
+                List<uint> holders;
+                if (!byPort.TryGetValue(m.Port, out holders)) byPort[m.Port] = holders = holdersOf(m.Port);
+                if (holders != null) m.GpuHolders = holders;
+            }
+        }
+
+        /// <summary>The process serving a port of the server and those it started (llama-swap's llama-server, LM Studio engines); null when unknown.</summary>
+        private List<uint> Holders(Probe p, Server s, int port)
+        {
+            uint holder = s.Pid;
+            if (port != s.Port && !winPorts.TryGetValue(port, out holder)) return null;
+            var pids = new HashSet<uint> { holder };
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                foreach (var kv in parents) if (pids.Contains(kv.Value) && pids.Add(kv.Key)) grew = true;
+            }
+            if (s.Kind == "lmstudio") foreach (var kv in p.Procs) if (kv.Value == "lm studio.exe") pids.Add(kv.Key);
+            return pids.ToList();
+        }
+
+        /// <summary>
+        /// Video memory of the models on the card shown. The processes holding the models give each group of models its
+        /// part of that card, never more than the models' own figures. A model whose processes are unknown, or a card
+        /// without figures per process, can be placed only when the PC has a single card; on a PC with several the model
+        /// is left out of the split rather than charged to the wrong card.
+        /// </summary>
+        internal static long ModelsOnCard(IEnumerable<LocalModel> models, GpuCard card, int cards)
+        {
+            if (!card.Separate) return models.Sum(m => m.Vram);   // The figures cover every card: as before.
+            long total = 0;
+            foreach (var group in models.Where(m => m.Vram > 0).GroupBy(m => m.GpuHolders == null ? "" : string.Join(",", m.GpuHolders.OrderBy(x => x))))
+            {
+                long vram = group.Sum(m => m.Vram);
+                // Without the processes, or without per-process figures on this card, the place is known only on a single card.
+                if (group.Key.Length == 0 || card.ByProcess.Count == 0) total += cards == 1 ? vram : 0;
+                else total += Math.Min(vram, card.UsageOf(group.First().GpuHolders));
+            }
+            return total;
         }
 
         /// <summary>
@@ -894,11 +941,12 @@ namespace AIMeter
         /// </summary>
         private void ShareWslMemory(Probe p, List<LocalModel> models)
         {
+            var machine = p.Procs.Where(kv => kv.Value == "vmmemwsl" || kv.Value == "vmmem" || kv.Value == "vmwp.exe").Select(kv => kv.Key).ToList();
+            foreach (var m in models.Where(m => m.Where == "WSL")) m.GpuHolders = machine;
             var unknown = models.Where(m => m.Where == "WSL" && m.Vram == 0).ToList();
             if (unknown.Count != 1 || models.Any(m => m.Where == "WSL" && m.Vram > 0)) return;
             long v, total = 0;
             var gpu = GpuMemory.ByProcess;
-            var machine = p.Procs.Where(kv => kv.Value == "vmmemwsl" || kv.Value == "vmmem" || kv.Value == "vmwp.exe").Select(kv => kv.Key).ToList();
             foreach (var pid in machine) if (gpu.TryGetValue(pid, out v)) total += v;
             unknown[0].Vram = total;
             if (total > 0 || gpu.Count > 0) unknown[0].VramOrigin = MemoryOrigin.Measured;

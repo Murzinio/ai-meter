@@ -1,0 +1,29 @@
+{
+  "id": "opencode-go",
+  "name": "OpenCode Go",
+  "monogram": "OC",
+  "description": "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.",
+  "color": { "light": "#534238", "dark": "#C6AD9D" },
+  "detect": { "env": ["OPENCODE_GO_API_KEY"] },
+  "auth": {
+    "type": "key",
+    "ids": ["opencode-go"],
+    "env": ["OPENCODE_GO_API_KEY"],
+    "page": "https://opencode.ai/console",
+    "label": "OpenCode sign-in",
+    "about": "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.",
+    "keyHint": "Optional if you signed in to OpenCode",
+    "notice": "Connect an active Go subscription in OpenCode or add its API key in Settings.",
+    "refusedNotice": "OpenCode refused this API key. Check that the key belongs to an active Go subscription."
+  },
+  "request": {
+    "url": "https://opencode.ai/inference/go/v1/usage",
+    "headers": { "Authorization": "Bearer {token}" },
+    "interval": 5
+  },
+  "limits": [
+    { "label": "5-hour quota", "short": "5h", "percent": "usage.rolling.percent", "resets": "usage.rolling.resetsAt" },
+    { "label": "Weekly quota", "short": "7d", "percent": "usage.weekly.percent", "resets": "usage.weekly.resetsAt" },
+    { "label": "Monthly quota", "short": "month", "percent": "usage.monthly.percent", "resets": "usage.monthly.resetsAt" }
+  ]
+}

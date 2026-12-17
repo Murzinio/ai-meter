@@ -5,8 +5,9 @@ namespace AIMeter
     /// <summary>
     /// Modal's spend comes from the Modal CLI's 'billing summary --json' (the control plane is gRPC-only, so the CLI
     /// is the only JSON surface). The answer must give an amount only when the service sent one; costs arrive as USD
-    /// decimal strings and must parse as numbers, never as text or booleans. The window is the metered cost against
-    /// the monthly allowance, as a percentage bar with the money spent and left; without a budget, the amount is shown without a bar.
+    /// decimal strings and must parse as numbers, never as text or booleans. The window is the usage cost (metered
+    /// cost after free allowances, before credits and the plan fee) against the monthly allowance, as a percentage
+    /// bar with the money spent and left; without a budget, the amount is shown without a bar.
     /// </summary>
     internal static class ModalTests
     {
@@ -21,6 +22,7 @@ namespace AIMeter
             test("Modal's allowance is only a positive monthly budget", MonthlyAllowance);
             test("A Modal month states its renewal as a date, and a reset within a week keeps the weekday", RenewalText);
             test("Modal's resources and adjustments are named in the interface language, and a new one in its own words", DetailNames);
+            test("Modal usage counts the cost after free allowances but before credits, as the dashboard does", AdjustedUsage);
         }
 
         private static void Assert(bool condition, string message)
@@ -38,16 +40,51 @@ namespace AIMeter
             Assert(u != null, "A full answer gave no usage.");
             Assert(u.Windows.Count == 1, "The answer gave " + u.Windows.Count + " windows.");
             var w = u.Windows[0];
-            Assert(Math.Abs(w.Used - 12.345678901 / 30.0 * 100) < 1e-9, "The percentage of the allowance is wrong: " + w.Used);
-            Assert(w.Spent != null && w.Spent.Used == 12.345678901 && w.Spent.Limit == 30.0 && w.Spent.Currency == "USD",
+            Assert(Math.Abs(w.Used - 11.845678901 / 30.0 * 100) < 1e-9, "The percentage of the allowance is wrong: " + w.Used);
+            Assert(w.Spent != null && Math.Abs(w.Spent.Used - 11.845678901) < 1e-9 && Math.Abs(w.Spent.Limit - 30.0) < 1e-9 && w.Spent.Currency == "USD",
                 "The money spent/limit was not set: " + (w.Spent == null ? "null" : w.Spent.Used + "/" + w.Spent.Limit));
-            Assert(w.Amount == 12.345678901 && w.AmountUnit == "USD", "The metered amount was not read.");
+            Assert(w.Amount.HasValue && Math.Abs(w.Amount.Value - 11.845678901) < 1e-9 && w.AmountUnit == "USD", "The adjusted amount was not read.");
             Assert(!w.NoBar && w.RightText == null && w.HasPercent, "The bar with its percentage is not shown.");
             Assert(w.StartedAt.HasValue && w.ResetsAt.HasValue && w.ResetsAt.Value > w.StartedAt.Value
                 && (w.ResetsAt.Value - w.StartedAt.Value).TotalDays >= 28, "The cycle boundaries are wrong.");
             Assert(u.SpendNote != null && u.SpendNote().Contains("0.99"), "The billed note was not set: " + (u.SpendNote == null ? "null" : u.SpendNote()));
             Assert(w.Detail != null && w.Detail().Contains("Credits: ") && w.Detail().Contains("Deployed apps: ") && w.Detail().Contains("Gpu h100: "),
                 "The detail does not name each part in words: " + (w.Detail == null ? "null" : w.Detail()));
+        }
+
+        private static void AdjustedUsage()
+        {
+            // The workspace's real December 2026 answer: volumes and egress are fully covered by the free
+            // storage and egress allowances, so the dashboard counts $6.91 of the $30 credits, not the
+            // $13.51 gross metered cost. Billed stays $0.00.
+            const string real = "{\"metered_cost\":\"13.50822763\",\"billed_cost\":\"0E-8\","
+                + "\"adjustments\":{\"plan_cost\":\"0E-8\",\"free_storage\":\"-6.52044418\",\"credits\":\"-6.91000000\",\"reservation_adjustment\":\"-0E-8\",\"network_egress_allowance\":\"-0.07778345\"},"
+                + "\"metered_cost_breakdown\":{\"network_egress\":\"0.07778345\",\"deployed_apps\":\"6.50765928\",\"volumes\":\"6.52044418\",\"llm_tokens\":\"0E-8\",\"ephemeral_apps\":\"0.40184820\"}}";
+            var u = ModalProvider.Parse(real, 30.0);
+            Assert(u != null, "The real answer gave no usage.");
+            var w = u.Windows[0];
+            Assert(w.Amount.HasValue && Math.Abs(w.Amount.Value - 6.91) < 1e-9, "The amount was not the cost before credits: " + w.Amount);
+            Assert(w.Spent != null && Math.Abs(w.Spent.Used - 6.91) < 1e-9, "The spent amount was not the credits used.");
+            Assert(Math.Abs(w.Used - 6.91 / 30.0 * 100) < 1e-9, "The percentage was not against the credits used: " + w.Used);
+            Assert(u.SpendNote != null && u.SpendNote().Contains("0.00"), "The billed note was lost.");
+            var plain = ModalProvider.Parse(real, null);
+            Assert(plain != null && plain.Windows[0].Amount.HasValue && Math.Abs(plain.Windows[0].Amount.Value - 6.91) < 1e-9
+                && plain.Windows[0].RightText != null && plain.Windows[0].RightText.Contains("6.91"),
+                "Without a budget the amount was not the cost before credits.");
+
+            // The plan fee is not compute usage, and a credit bucket under a longer name still pays for
+            // usage rather than adding to it: neither moves the figure.
+            var plan = ModalProvider.Parse("{\"metered_cost\":\"10\",\"adjustments\":{\"plan_cost\":\"250\",\"startup_credits\":\"-10\"}}", 30.0);
+            Assert(plan != null && plan.Windows[0].Amount.HasValue && Math.Abs(plan.Windows[0].Amount.Value - 10) < 1e-9,
+                "The plan fee or a named credit bucket moved the usage figure.");
+            // Allowances past the metered cost clamp at zero, never a negative usage.
+            var clamped = ModalProvider.Parse("{\"metered_cost\":\"5\",\"adjustments\":{\"free_storage\":\"-8\"}}", 30.0);
+            Assert(clamped != null && clamped.Windows[0].Amount.HasValue && Math.Abs(clamped.Windows[0].Amount.Value) < 1e-9
+                && Math.Abs(clamped.Windows[0].Used) < 1e-9, "Allowances past the metered cost gave a negative usage.");
+            // Usage past both the credits and the allowance caps the bar but keeps the real amount.
+            var over = ModalProvider.Parse("{\"metered_cost\":\"50\",\"adjustments\":{\"free_storage\":\"-5\",\"credits\":\"-30\"}}", 30.0);
+            Assert(over != null && Math.Abs(over.Windows[0].Used - 100) < 1e-9 && over.Windows[0].Spent != null
+                && Math.Abs(over.Windows[0].Spent.Used - 45) < 1e-9, "Usage past the credits and allowance was not kept in full.");
         }
 
         private static void MissingMetered()

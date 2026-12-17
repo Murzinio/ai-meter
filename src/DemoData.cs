@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace AIMeter
 {
@@ -82,6 +83,7 @@ namespace AIMeter
             });
             qwen.Sessions.Add(new Session { Kind = "OpenCode", Title = "Add WSL port probe", Status = "busy", Model = "qwen3-coder-30b-a3b", Updated = now.AddSeconds(-10), Note = L.F("{0} tokens in context", "21K") });
             local.Models.Insert(0, qwen);
+            local.GpuModels = local.Models.Sum(m => m.Vram);
             local.Sessions.Add(new Session { Kind = "Pi", Title = "Write release notes", Status = "idle", Model = "claude-sonnet-5-5", Updated = now.AddMinutes(-6), Note = L.F("{0} tokens in context", "12K") });
             s.Providers.Add(local);
             return s;

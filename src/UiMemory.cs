@@ -45,7 +45,7 @@ namespace AIMeter
         /// <summary>Video memory in use: the local models, then every other program.</summary>
         internal static List<MemoryPart> VideoMemoryParts(ProviderState p)
         {
-            long models = Math.Min(p.Models.Sum(m => m.Vram), p.GpuUsed);
+            long models = Math.Min(p.GpuModels, p.GpuUsed);
             return new List<MemoryPart>
             {
                 new MemoryPart { Bytes = models, Brush = ModelsBrush },

@@ -7,8 +7,8 @@ using System.Text;
 namespace AIMeter
 {
     /// <summary>
-    /// Modal (modal.com): the workspace's metered and billed cost of the current monthly billing cycle, against the
-    /// monthly allowance. Modal's control plane is gRPC-only (api.modal.com answers 415 to every non-gRPC request;
+    /// Modal (modal.com): the workspace's usage cost of the current monthly billing cycle (metered cost after the
+    /// plan's free allowances, before credits and the plan fee), against the monthly allowance. Modal's control plane is gRPC-only (api.modal.com answers 415 to every non-gRPC request;
     /// there is no GraphQL and no REST transcoding in modal_proto/api.proto), so the only JSON surface is the
     /// installed Modal CLI: 'modal billing summary --json', which signs in with its own credentials in
     /// ~\.modal.toml — AI Meter never reads or sends them. A workspace budget exists only per environment in the
@@ -141,7 +141,7 @@ namespace AIMeter
         /// <summary>
         /// The CLI's answer for the current cycle: metered_cost (gross) and billed_cost (net after adjustments) as
         /// USD decimal strings, the adjustments map (credits, plan, reservations, egress allowance; discounts are
-        /// negative) and the metered_cost_breakdown by resource. The window is the metered cost against the monthly
+        /// negative) and the metered_cost_breakdown by resource. The window is the usage cost against the monthly
         /// allowance, as a percentage bar with the money spent and left. No value is invented: without a metered cost
         /// there is no answer. The cycle is a UTC calendar month, as the SDK computes it client-side.
         /// </summary>
@@ -153,13 +153,32 @@ namespace AIMeter
             double? billed = Number(doc, "billed_cost");
             var money = new Money { Currency = "USD" };
 
+            // Modal's dashboard counts usage after the free allowances built into the plan (free storage,
+            // network egress allowance, reservation adjustments) but before credits: that is what draws
+            // the credits down. The gross metered cost leaves out those offsetting allowances (a volume's
+            // cost has an equal free-storage credit), so the window uses metered plus every allowance
+            // adjustment. Two keys are not usage and stay out: the credits themselves (under "credits" or
+            // any "*_credits" bucket Modal may add), which pay for the usage rather than add to it, and
+            // "plan_cost", the subscription fee, which no compute credit covers. Billed cost, shown in
+            // the note, is the gross cost plus every adjustment.
+            var adjustments = Json.Obj(doc, "adjustments");
+            double usage = metered.Value;
+            if (adjustments != null)
+                foreach (var kv in adjustments)
+                {
+                    if (kv.Key == "plan_cost" || kv.Key == "credits" || kv.Key.EndsWith("_credits", StringComparison.Ordinal)) continue;
+                    double? v = Number(adjustments, kv.Key);
+                    if (v.HasValue) usage += v.Value;
+                }
+            usage = Math.Max(0, usage);
+
             var utc = DateTime.UtcNow;
             DateTime startUtc = new DateTime(utc.Year, utc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
             var w = new UsageWindow
             {
                 Label = "Monthly usage",
                 Short = "$",
-                Amount = metered.Value,
+                Amount = usage,
                 AmountUnit = "USD",
                 StartedAt = startUtc.ToLocalTime(),
                 ResetsAt = startUtc.AddMonths(1).ToLocalTime(),
@@ -170,15 +189,15 @@ namespace AIMeter
                 // The allowance is this service's only limit, and the calendar month renews, so unused money does
                 // expire. Budget stays false: that flag is a side budget Ui.Primary skips and pace tips ignore.
                 w.Budget = false;
-                w.Used = Math.Max(0, Math.Min(100, metered.Value / allowanceUsd.Value * 100));
-                w.Spent = new Money { Used = metered.Value, Limit = allowanceUsd.Value, Currency = "USD" };
+                w.Used = Math.Max(0, Math.Min(100, usage / allowanceUsd.Value * 100));
+                w.Spent = new Money { Used = usage, Limit = allowanceUsd.Value, Currency = "USD" };
             }
             else
             {
                 // No budget set: a standalone amount, shown as text (RightText), not as money "left" of a zero limit.
                 w.NoBar = true;
                 w.Budget = false;
-                w.RightText = money.Format(metered.Value);
+                w.RightText = money.Format(usage);
             }
 
             var detail = new List<string>();
@@ -189,7 +208,6 @@ namespace AIMeter
                     double? v = Number(breakdown, kv.Key);
                     if (v.HasValue) detail.Add(DetailName(kv.Key) + ": " + money.Format(v.Value));
                 }
-            var adjustments = Json.Obj(doc, "adjustments");
             if (adjustments != null)
                 foreach (var kv in adjustments)
                 {

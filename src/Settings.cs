@@ -24,6 +24,7 @@ namespace AIMeter
         public bool AntigravityEnabled { get; set; } // Google Antigravity quotas using the CLI's authentication.
         public bool GrokEnabled { get; set; }       // Grok weekly credits using the Grok CLI's authentication.
         public bool ModalEnabled { get; set; }      // Modal workspace spend of the cycle, read with the Modal CLI's own sign-in.
+        public bool QwenEnabled { get; set; }       // Alibaba Qwen Token Plan / Coding Plan quotas, read with the bailian-cli sign-in.
         public bool AwsBedrockEnabled { get; set; } // Amazon Bedrock usage counts, read with the AWS CLI's own credentials (CloudWatch GetMetricData).
         /// <summary>The AWS CLI profile to read with; empty is the AWS default credential chain.</summary>
         public string AwsBedrockProfile { get; set; }
@@ -166,7 +167,7 @@ namespace AIMeter
         public Settings()
         {
             ClaudeEnabled = ClaudeProvider.Detected(); ClaudeLiveUsage = true; ClaudeShowChat = true; ClaudeShowCode = true; ClaudeShowCowork = true;
-            OpenAIEnabled = CodexProvider.Detected(); OpenAIShowChat = true; CopilotEnabled = false; LocalEnabled = true; LocalAgents = true; ExpandedLocal = true;
+            OpenAIEnabled = CodexProvider.Detected(); OpenAIShowChat = true; CopilotEnabled = false; QwenEnabled = false; LocalEnabled = true; LocalAgents = true; ExpandedLocal = true;
             AwsBedrockEnabled = false; AwsBedrockProfile = ""; AwsBedrockRegion = "us-east-1"; AwsBedrockSpendEnabled = false;
             WslDistro = DefaultWslDistro(); WslUser = Environment.UserName;
             Services = new System.Collections.Generic.Dictionary<string, bool>(); ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
