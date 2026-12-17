@@ -108,6 +108,7 @@ namespace AIMeter
             BuildNav();
             page.Children.Clear();
             statsText = null;
+            searchBox = null;
             if (current.StartsWith("service:", StringComparison.Ordinal)) BuildService(current.Substring(8));
             else if (current == "display") BuildDisplay();
             else if (current == "notifications") BuildNotifications();
@@ -206,8 +207,14 @@ namespace AIMeter
             return last == null ? null : last.Providers.FirstOrDefault(x => x.Id == id);
         }
 
-        /// <summary>Rebuild the page when a setting changes other controls.</summary>
-        private void Rebuild() { Dispatcher.BeginInvoke(new Action(Build), System.Windows.Threading.DispatcherPriority.Background); }
+        /// <summary>Rebuild the page when a setting changes other controls; bursts coalesce into one rebuild.</summary>
+        private bool rebuildPending;
+        private void Rebuild()
+        {
+            if (rebuildPending) return;
+            rebuildPending = true;
+            Dispatcher.BeginInvoke(new Action(() => { rebuildPending = false; Build(); }), System.Windows.Threading.DispatcherPriority.Background);
+        }
 
         private void UpdateStats()
         {

@@ -51,7 +51,18 @@ namespace AIMeter
         {
             Header(L.T("Services"));
             Hint(L.T("Turn on only the services you use. On first run AI Meter turns on the ones it finds on this PC."));
-            foreach (var s in Services().Where(x => !CatalogueOnly(x))) ServiceLink(s);
+            Group(Row(null, L.T("Sort services"),
+                L.T("The order of the cards in the panel, the desktop widget and the taskbar pill."),
+                Pair(SearchField(), SortCombo())));
+            if ((S.ProviderSort ?? "default") == "manual")
+            {
+                Hint(L.T("Drag the services to set their order."));
+                foreach (var s in OrderedServices().Where(s => NamesMatch(s, serviceFilter))) ManualServiceLink(s);
+            }
+            else
+            {
+                foreach (var s in OrderedServices().Where(s => NamesMatch(s, serviceFilter))) ServiceLink(s);
+            }
             var catalogues = Services().Where(CatalogueOnly).ToList();
             if (catalogues.Count > 0)
             {
@@ -68,6 +79,170 @@ namespace AIMeter
                 L.T("Put definition files in this folder and restart AI Meter. The format is described in the project documentation."),
                 Pair(Button(L.T("Format"), () => Process.Start("https://github.com/dichiara19/ai-meter/blob/main/docs/PROVIDERS.md"), false),
                      Button(L.T("Open folder"), () => Program.OpenFolder(Definitions.UserFolder), false))));
+        }
+
+        /// <summary>Every non-catalogue service in the order Settings asks for: default, name, nameDesc, usage, usageLeft or manual.</summary>
+        private List<Service> OrderedServices()
+        {
+            var all = Services().Where(s => !CatalogueOnly(s)).ToList();
+            switch (S.ProviderSort ?? "default")
+            {
+                case "name":
+                    return all.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "nameDesc":
+                    return all.OrderByDescending(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usage":
+                    return all.OrderBy(s => UsageKeyOf(s, false)).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usageLeft":
+                    return all.OrderBy(s => UsageKeyOf(s, true)).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "manual":
+                    if (S.ProviderOrder == null || S.ProviderOrder.Count == 0) return all;
+                    var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < S.ProviderOrder.Count; i++) if (!string.IsNullOrEmpty(S.ProviderOrder[i]) && !rank.ContainsKey(S.ProviderOrder[i])) rank[S.ProviderOrder[i]] = i;
+                    var ordered = all.Where(s => rank.ContainsKey(s.Id)).OrderBy(s => rank[s.Id]).ToList();
+                    ordered.AddRange(all.Where(s => !rank.ContainsKey(s.Id)));
+                    return ordered;
+                default:
+                    return all;
+            }
+        }
+
+        /// <summary>A service's usage ordering key, from the latest snapshot; services not yet read sort last.</summary>
+        private double UsageKeyOf(Service s, bool mostRemainingFirst)
+        {
+            var p = LastState(s.Id);
+            return p == null ? double.MaxValue : Snapshot.UsageSortKey(p, mostRemainingFirst);
+        }
+
+        private string serviceFilter = "";
+        private int searchCaret;
+        private TextBox searchBox;
+
+        /// <summary>A "Search by name" field that filters the service list as the user types.</summary>
+        private FrameworkElement SearchField()
+        {
+            var box = new TextBox { FontSize = 14, Width = 150, Padding = new Thickness(10, 6, 10, 6), BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, Text = serviceFilter };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
+            var hint = new TextBlock { Text = L.T("Search by name"), FontSize = 14, IsHitTestVisible = false, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "Text3");
+            hint.Visibility = string.IsNullOrEmpty(serviceFilter) ? Visibility.Visible : Visibility.Collapsed;
+            var frame = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1, 1, 1, 2), Padding = new Thickness(4, 2, 4, 2) };
+            frame.SetResourceReference(Border.BackgroundProperty, "Control");
+            frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            var grid = new Grid();
+            grid.Children.Add(box);
+            grid.Children.Add(hint);
+            frame.Child = grid;
+            System.Windows.Automation.AutomationProperties.SetName(box, L.T("Search by name"));
+            box.TextChanged += (o, e) =>
+            {
+                serviceFilter = box.Text;
+                searchCaret = box.CaretIndex;
+                hint.Visibility = string.IsNullOrEmpty(box.Text) ? Visibility.Visible : Visibility.Collapsed;
+                Rebuild();
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RestoreSearchFocus));
+            };
+            searchBox = box;
+            return frame;
+        }
+
+        /// <summary>Return focus and the caret to the search field after a rebuild, if still on the Services page.</summary>
+        private void RestoreSearchFocus()
+        {
+            if (current != "services" || searchBox == null) return;
+            searchBox.Focus();
+            searchBox.CaretIndex = Math.Min(searchCaret, searchBox.Text.Length);
+        }
+
+        /// <summary>The compact sort-mode dropdown.</summary>
+        private FrameworkElement SortCombo()
+        {
+            var cb = Combo(new[]
+            {
+                Tuple.Create("default", L.T("Default")),
+                Tuple.Create("name", L.T("Name (A to Z)")),
+                Tuple.Create("nameDesc", L.T("Name (Z to A)")),
+                Tuple.Create("usage", L.T("Usage (Most used)")),
+                Tuple.Create("usageLeft", L.T("Usage (Least used)")),
+                Tuple.Create("manual", L.T("Manual")),
+            }, S.ProviderSort ?? "default", v => { S.ProviderSort = v; Changed(); Rebuild(); });
+            cb.MinWidth = 150;
+            return cb;
+        }
+
+        private static bool NamesMatch(Service s, string filter)
+        {
+            return string.IsNullOrEmpty(filter) || (s.Name ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>A manually orderable service row that can be dragged to a new position.</summary>
+        private void ManualServiceLink(Service s)
+        {
+            var sv = s;
+            var link = Link(sv.Logo, sv.Name, StatusOf(sv), Toggle(sv.On, v => { sv.Set(v); Changed(); Rebuild(); }), () => Open("service:" + sv.Id));
+            MakeDraggable(link, sv.Id);
+            Group(link);
+        }
+
+        private void MakeDraggable(FrameworkElement row, string id)
+        {
+            var border = row as Border;
+            var start = new Point();
+            row.AllowDrop = true;
+            row.PreviewMouseLeftButtonDown += (o, e) => { start = e.GetPosition(row); };
+            row.MouseMove += (o, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed) return;
+                var p = e.GetPosition(row);
+                if (Math.Abs(p.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(p.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                DragDrop.DoDragDrop(row, new DataObject(typeof(string), id), DragDropEffects.Move);
+            };
+            row.DragEnter += (o, e) => { AcceptDrop(border, e, true); };
+            row.DragOver += (o, e) => { AcceptDrop(border, e, false); };
+            row.DragLeave += (o, e) => { Highlight(border, false); };
+            row.Drop += (o, e) =>
+            {
+                Highlight(border, false);
+                if (e.Data.GetDataPresent(typeof(string)))
+                    ReorderService((string)e.Data.GetData(typeof(string)), id);
+            };
+        }
+
+        /// <summary>Accept a service drag and highlight the hovered row; reject unknown payloads (e.g. selected text).</summary>
+        private static void AcceptDrop(Border row, DragEventArgs e, bool entering)
+        {
+            if (e.Data.GetDataPresent(typeof(string)))
+            {
+                if (entering) Highlight(row, true);
+                e.Effects = DragDropEffects.Move;
+            }
+            else e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>Highlight the drop-target row while dragging; the host border keeps its 1 px thickness throughout.</summary>
+        private static void Highlight(Border row, bool on)
+        {
+            if (row == null) return;
+            if (on) row.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            else row.BorderBrush = Brushes.Transparent;
+        }
+
+        /// <summary>Move a service to a new position (resolved by id, so a search filter can't shift it) and store the order.</summary>
+        private void ReorderService(string fromId, string toId)
+        {
+            var list = OrderedServices();
+            int from = list.FindIndex(s => string.Equals(s.Id, fromId, StringComparison.OrdinalIgnoreCase));
+            int to = list.FindIndex(s => string.Equals(s.Id, toId, StringComparison.OrdinalIgnoreCase));
+            if (from < 0 || to < 0 || from == to) return;
+            var moved = list[from];
+            list.RemoveAt(from);
+            list.Insert(to, moved);
+            S.ProviderOrder = list.Select(s => s.Id).ToList();
+            Changed();
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Rebuild));
         }
 
         private void ServiceLink(Service s)

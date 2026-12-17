@@ -56,6 +56,11 @@ namespace AIMeter
         public string LimitValues { get; set; }
         public string MoneyValues { get; set; }
 
+        // Provider ordering across the panel, widget, pill and tooltips: "default", "name", "nameDesc", "usage", "usageLeft" or "manual".
+        public string ProviderSort { get; set; }
+        /// <summary>Manual provider order by id when ProviderSort is "manual"; ids not listed keep their default order.</summary>
+        public System.Collections.Generic.List<string> ProviderOrder { get; set; }
+
         // Taskbar pill.
         public bool TaskbarDock { get; set; }
         public string TaskbarSide { get; set; }     // "auto", "left", "right"
@@ -163,7 +168,7 @@ namespace AIMeter
             DesktopWidget = false; DesktopX = double.MinValue; DesktopY = double.MinValue;   // The taskbar pill is the default surface; the desktop widget is optional.
             TaskbarDock = true; TaskbarSide = "auto";
             Overlay = false; OverlayCorner = "tr"; OverlayMetric = "5h"; OverlayHideFullscreen = true;
-            LimitValues = "left"; MoneyValues = "amount";
+            LimitValues = "left"; MoneyValues = "amount"; ProviderSort = "default"; ProviderOrder = new System.Collections.Generic.List<string>();
             Theme = "system"; Language = "system"; Refresh = "auto"; NotifyLow = true; NotifyReset = true;
             NotifyResets = new System.Collections.Generic.Dictionary<string, bool>(); PillLimits = new System.Collections.Generic.Dictionary<string, string>();
             Budgets = new System.Collections.Generic.Dictionary<string, string>();
@@ -302,6 +307,9 @@ namespace AIMeter
             if (s.Budgets == null) s.Budgets = new System.Collections.Generic.Dictionary<string, string>();
             if (s.HiddenRows == null) s.HiddenRows = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.PillHidden == null) s.PillHidden = new System.Collections.Generic.Dictionary<string, bool>();
+            if (s.ProviderOrder == null) s.ProviderOrder = new System.Collections.Generic.List<string>();
+            s.ProviderOrder.RemoveAll(x => string.IsNullOrEmpty(x));
+            if (s.ProviderSort != "name" && s.ProviderSort != "nameDesc" && s.ProviderSort != "usage" && s.ProviderSort != "usageLeft" && s.ProviderSort != "manual") s.ProviderSort = "default";
             return s;
         }
 
