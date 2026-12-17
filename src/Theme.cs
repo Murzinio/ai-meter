@@ -69,6 +69,7 @@ namespace AIMeter
             Tuple.Create("grok", "Grok", 0xFFE5E5E5, 0xFF161616),
             Tuple.Create("modal", "Modal", 0xFF7FEE9F, 0xFF0F6C3F),
             Tuple.Create("qwen", "Qwen", 0xFF9A85D8, 0xFF6E56CF),
+            Tuple.Create("aws-bedrock", "AWS", 0xFFFF9900, 0xFF9D5C00),
         };
 
         /// <summary>Resource dictionary key for a service's brand brush.</summary>

@@ -112,6 +112,7 @@ namespace AIMeter
             if (id == "grok") return "Grok";
             if (id == "modal") return "Modal";
             if (id == "qwen") return "Qwen";
+            if (id == BedrockProvider.IdValue) return "Amazon Bedrock";
             var definition = Definitions.Get(id);
             return definition == null ? id : definition.Name;
         }

@@ -33,6 +33,7 @@ namespace AIMeter
             yield return new Service { Id = "grok", Name = "Grok", Logo = Ui.Logo("grok", 28), On = S.GrokEnabled, Set = v => S.GrokEnabled = v };
             yield return new Service { Id = "modal", Name = "Modal", Logo = Ui.Logo("modal", 28), On = S.ModalEnabled, Set = v => S.ModalEnabled = v };
             yield return new Service { Id = "qwen", Name = "Alibaba · Qwen Token Plan", Logo = Ui.Logo("qwen", 28), On = S.QwenEnabled, Set = v => S.QwenEnabled = v };
+            yield return new Service { Id = "aws-bedrock", Name = "Amazon Bedrock", Logo = Ui.Logo("aws-bedrock", 28), On = S.AwsBedrockEnabled, Set = v => S.AwsBedrockEnabled = v };
             foreach (var def in Definitions.All)
             {
                 var d = def;
@@ -180,6 +181,8 @@ namespace AIMeter
                     return Found(ModalProvider.Detected()) + L.T("Spending of your Modal workspace this month, read with the Modal CLI");
                 case "qwen":
                     return Found(QwenProvider.Detected()) + L.T("5-hour, weekly and monthly quotas of your Alibaba Qwen Token Plan / Coding Plan, read with the bailian-cli");
+                case "aws-bedrock":
+                    return Found(BedrockProvider.Detected()) + L.T("Requests and tokens of your Amazon Bedrock usage this month, read with the AWS CLI");
                 case "local":
                     return L.T("Models loaded by Ollama, LM Studio, llama.cpp, llama-swap and vLLM, on Windows and in WSL: video memory, context and requests in progress");
             }
@@ -237,6 +240,54 @@ namespace AIMeter
                 case "qwen":
                     rows.Add(Row(null, L.T("Bailian CLI sign-in"),
                         L.T("Uses the console ticket of bailian-cli, created by 'bl auth login --oauth --console-site international'."), null));
+                    break;
+                case "aws-bedrock":
+                    rows.Add(Row(null, L.T("AWS CLI profile"),
+                        L.T("The profile the AWS CLI signs with. Leave empty to use the AWS default credential chain (~/.aws, SSO, environment). AI Meter never reads the credentials."),
+                        TextOption(S.AwsBedrockProfile, v => { S.AwsBedrockProfile = v; Changed(); C.RefreshNow(); })));
+                    rows.Add(Row(null, L.T("AWS region"),
+                        L.T("Regional request and token totals (UTC). CloudWatch API charges apply: six metrics per refresh, every 15 minutes."),
+                        TextOption(S.AwsBedrockRegion, v => { S.AwsBedrockRegion = v; Changed(); C.RefreshNow(); })));
+                    var estimateSource = Combo(new[]
+                    {
+                        Tuple.Create("trail", L.T("CloudTrail")),
+                        Tuple.Create("opencode", L.T("Local OpenCode history")),
+                    }, S.AwsBedrockEstimateFromOpenCode ? "opencode" : "trail",
+                    v =>
+                    {
+                        S.AwsBedrockEstimateFromOpenCode = v == "opencode";
+                        S.AwsBedrockEstimateFromCloudTrail = v == "trail";
+                        Changed(); C.RefreshNow();
+                    });
+                    Action updateEstimateSource = () =>
+                    {
+                        estimateSource.IsEnabled = !S.AwsBedrockSpendEnabled
+                            && (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail);
+                        estimateSource.Opacity = estimateSource.IsEnabled ? 1 : 0.55;
+                    };
+                    updateEstimateSource();
+                    rows.Add(Row(null, L.T("Cost source"),
+                        L.T("AWS Cost Explorer shows account-wide Bedrock spend. AWS charges $0.01 per query, at most once per 24 hours. Billing data can lag more than a day."),
+                        Combo(new[]
+                        {
+                            Tuple.Create("off", L.T("Off")),
+                            Tuple.Create("estimate", L.T("Token estimate")),
+                            Tuple.Create("billing", L.T("AWS Cost Explorer")),
+                        }, S.AwsBedrockSpendEnabled ? "billing"
+                            : (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail) ? "estimate" : "off",
+                        v =>
+                        {
+                            S.AwsBedrockSpendEnabled = v == "billing";
+                            if (v != "billing")
+                            {
+                                bool openCode = (string)((ComboBoxItem)estimateSource.SelectedItem).Tag == "opencode";
+                                S.AwsBedrockEstimateFromOpenCode = v == "estimate" && openCode;
+                                S.AwsBedrockEstimateFromCloudTrail = v == "estimate" && !openCode;
+                            }
+                            updateEstimateSource(); Changed(); C.RefreshNow();
+                        })));
+                    rows.Add(Row(null, L.T("Estimate from"),
+                        L.T("CloudTrail covers reported Ergo 1.0 input and output tokens across clients in the selected AWS region. Cache charges are excluded. OpenCode includes cache reads and writes for Ergo 1.0 calls in this PC's OpenCode history."), estimateSource));
                     break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
@@ -309,6 +360,23 @@ namespace AIMeter
                         saved ? Button(L.T("Remove"), () => { ApiKeys.Remove(d.Id + "." + slot); C.RefreshNow(); Build(); }, false)
                               : Button(L.T("Add key…"), () => C.EnterApiKey(d, slot), true)));
                 }
+        }
+
+        /// <summary>An editable text option (profile, region): saved on Enter or when the box loses focus.</summary>
+        private FrameworkElement TextOption(string value, Action<string> save)
+        {
+            var box = new TextBox { Width = 140, FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0), Text = value ?? "" };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
+            var frame = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1, 1, 1, 2), Padding = new Thickness(10, 5, 10, 5), Child = box };
+            frame.SetResourceReference(Border.BackgroundProperty, "Control");
+            frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            box.GotKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            box.LostKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            Action commit = () => { string v = box.Text.Trim(); if (v != (value ?? "")) { value = v; save(v); } };
+            box.LostFocus += (o, e) => commit();
+            box.KeyDown += (o, e) => { if (e.Key == Key.Enter) commit(); };
+            return frame;
         }
 
         /// <summary>Edit a credit service's budget amount and period; an empty amount disables it.</summary>
@@ -453,6 +521,7 @@ namespace AIMeter
                 case "grok": return GrokProvider.Detected();
                 case "modal": return ModalProvider.Detected();
                 case "qwen": return QwenProvider.Detected();
+                case "aws-bedrock": return BedrockProvider.Detected();
             }
             var d = Definitions.Get(id);
             return d != null && d.Detected();
