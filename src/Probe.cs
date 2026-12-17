@@ -282,7 +282,7 @@ namespace AIMeter
         /// tool behind a .cmd shim is cmd.exe running node.exe, and ending only cmd.exe would leave node.exe running.
         /// A process started in the instant between the program's start and its joining the job is not ended.
         /// </summary>
-        public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding)
+        public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding, bool requireSuccess = false)
         {
             try
             {
@@ -302,7 +302,7 @@ namespace AIMeter
                         var errTask = p.StandardError.ReadToEndAsync();
                         bool finished = p.WaitForExit(timeoutMs)
                             && Task.WaitAll(new Task[] { outTask, errTask }, Math.Max(0, timeoutMs - (int)clock.ElapsedMilliseconds));
-                        if (finished) return outTask.Result;
+                        if (finished) return !requireSuccess || p.ExitCode == 0 ? outTask.Result : null;
                         if (job != IntPtr.Zero) Native.EndJob(job);
                         else try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
                         return null;
@@ -341,7 +341,7 @@ namespace AIMeter
         {
             probe = new Probe(settings) { ReadFinished = readFinished };
             providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider(), new QwenProvider() };
-            foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d));
+            foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d, OpenCodeGo.ReaderFor(d)));
             providers.Add(new LocalProvider(settings));
         }
 

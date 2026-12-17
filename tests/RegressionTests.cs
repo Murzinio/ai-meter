@@ -85,6 +85,7 @@ namespace AIMeter
             HermesTests.Register(Test);
             VibeTests.Register(Test);
             OpenCodeTests.Register(Test);
+            OpenCodeGoTests.Register(Test);
             HardeningTests.Register(Test);
             GrokTests.Register(Test);
             ModalTests.Register(Test);
@@ -411,7 +412,7 @@ namespace AIMeter
         private static Usage Fetch(DefinedProvider provider)
         {
             var d = (ServiceDefinition)typeof(DefinedProvider).GetField("D", Private).GetValue(provider);
-            Call(provider, "Fetch", Json.Obj(d.Raw, "request"));
+            Call(provider, "Fetch", Json.Obj(d.Raw, "request"), Call(provider, "Token"), null);
             return (Usage)typeof(DefinedProvider).GetField("live", Private).GetValue(provider);
         }
 
