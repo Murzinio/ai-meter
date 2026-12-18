@@ -247,7 +247,9 @@ namespace AIMeter
         {
             var st = new ProviderState { Id = ServiceId, Name = "Kimi (Moonshot)" };
             st.Running = p.IsRunning("kimi.exe");
-            double interval = p.SavingPower ? 15 : 5;
+            // Each reading starts the CLI and its local server, so it runs every 15 minutes, 30 on battery: often
+            // enough for 5-hour quotas without a process start every few minutes.
+            double interval = p.SavingPower ? 30 : 15;
             lock (due)
             {
                 if (p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval && NetworkBackoff.Ready("kimi-code"))
@@ -294,6 +296,7 @@ namespace AIMeter
                 Catalogue = api == null ? null : api.Catalogue,
                 CatalogueOnly = api != null && api.CatalogueOnly,
                 OffPeak = api == null ? null : api.OffPeak,
+                Hint = api == null ? null : api.Hint,
             };
             if (api != null) st.Sessions.AddRange(api.Sessions);
             st.Sessions.AddRange(cli.Sessions);
