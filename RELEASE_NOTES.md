@@ -1,10 +1,13 @@
 ## What changed since 0.14.1
 
-Two new services, sessions on more cards, off-peak hours, video memory read from one graphics card at a time, and slow services that no longer hold up the others.
+Five new services, sessions on more cards, off-peak hours, video memory read from one graphics card at a time, and slow services that no longer hold up the others.
 
 ### New services
 - **Xiaomi MiMo**: the balance of a MiMo pay-as-you-go API account, with its bonus credit, today's and this month's spending, and this month's requests and tokens. By [@Murzinio](https://github.com/Murzinio) (#137).
 - **Muse Code**: the 5-hour and weekly quotas of a Muse Code subscription, Meta's coding agent, read with the sign-in `muse login` saves. While the 5-hour window is idle Meta sends no quotas at all, so the card keeps the last reading, labelled with its age, until each quota resets. By [@Murzinio](https://github.com/Murzinio) (#144).
+- **OpenCode Go**: the rolling 5-hour, weekly and monthly quotas of an OpenCode Go subscription, and when each resets. AI Meter reads them with a Go API key or, without one, through the sign-in of the OpenCode v2 CLI on Windows; the CLI runs in the background, so it never holds up the other cards. By [@Murzinio](https://github.com/Murzinio) (#163).
+- **Alibaba · Qwen Token Plan** (off by default): the 5-hour, weekly and monthly quotas of a Qwen Token Plan or Coding Plan, read by running the installed `bl` (bailian-cli) program with its own console sign-in. AI Meter makes no request to Alibaba itself. By [@Murzinio](https://github.com/Murzinio) (#154).
+- **Amazon Bedrock** (off by default): today's and this month's requests and input and output tokens, read through the installed AWS CLI from CloudWatch, with CloudTrail as a fallback when access is denied. You can opt in to a cost estimate for Amazon Ergo 1.0, or to the account's billed spend from Cost Explorer, which AWS charges $0.01 per query and AI Meter reads at most once a day. AI Meter never reads your AWS credentials. Permissions and coverage are in [docs/BEDROCK.md](docs/BEDROCK.md). By [@Murzinio](https://github.com/Murzinio) (#156).
 
 ### Sessions on the right card
 - **Mistral Vibe sessions** active in the last 30 minutes appear on the Mistral Vibe card, on Windows and in WSL, with title, model, context in use and whether the agent is working. Conversation logs are not read. By [@Murzinio](https://github.com/Murzinio) (#142).
@@ -35,7 +38,7 @@ Two new services, sessions on more cards, off-peak hours, video memory read from
 - **Every connection listed.** The privacy policy in the README now lists each connection AI Meter can make (sign-in, usage, model information, updates and optional downloads) and how to remove everything it set up. By [@Murzinio](https://github.com/Murzinio) (#161).
 
 ### Thanks
-- [@Murzinio](https://github.com/Murzinio) wrote the Xiaomi MiMo service (#137), the Muse Code service (#144), the Mistral Vibe sessions (#142), the off-peak hours (#143), the video memory reading that matches Task Manager (#141), the current OpenCode sessions (#153), the dark-theme contrast fix (#152), the llama.cpp idle-sleep support (#155), the Modal usage fix (#162) and the privacy documentation (#161), reported the mixed graphics cards (#140), and reviewed the background reads and the per-card video memory (#159, #160).
+- [@Murzinio](https://github.com/Murzinio) wrote the Xiaomi MiMo service (#137), the Muse Code service (#144), the OpenCode Go service (#163), the Qwen Token Plan service (#154), the Amazon Bedrock service (#156), the Mistral Vibe sessions (#142), the off-peak hours (#143), the video memory reading that matches Task Manager (#141), the current OpenCode sessions (#153), the dark-theme contrast fix (#152), the llama.cpp idle-sleep support (#155), the Modal usage fix (#162) and the privacy documentation (#161), reported the mixed graphics cards (#140), and reviewed the background reads and the per-card video memory (#159, #160).
 
 ## What changed in 0.14.1
 
