@@ -106,8 +106,12 @@ namespace AIMeter
             Title = L.T("AI Meter Settings");
             if (titleText != null) titleText.Text = Title;
             BuildNav();
+            // A rebuild while the user types a search (a new reading changed a status) gives the new box the focus back.
+            bool searching = searchBox != null && searchBox.IsKeyboardFocusWithin;
+            int caret = searching ? searchBox.CaretIndex : 0;
             page.Children.Clear();
             statsText = null;
+            searchBox = null;
             if (current.StartsWith("service:", StringComparison.Ordinal)) BuildService(current.Substring(8));
             else if (current == "display") BuildDisplay();
             else if (current == "notifications") BuildNotifications();
@@ -116,6 +120,11 @@ namespace AIMeter
             else if (current == "general") BuildGeneral();
             else if (current == "about") BuildAbout();
             else BuildServices();
+            if (searching && searchBox != null)
+            {
+                var box = searchBox;
+                Dispatcher.BeginInvoke(new Action(() => { box.Focus(); box.CaretIndex = Math.Min(caret, box.Text.Length); }), System.Windows.Threading.DispatcherPriority.Input);
+            }
         }
 
         // ------------------------------------------------------------ section navigation
@@ -206,8 +215,14 @@ namespace AIMeter
             return last == null ? null : last.Providers.FirstOrDefault(x => x.Id == id);
         }
 
-        /// <summary>Rebuild the page when a setting changes other controls.</summary>
-        private void Rebuild() { Dispatcher.BeginInvoke(new Action(Build), System.Windows.Threading.DispatcherPriority.Background); }
+        /// <summary>Rebuild the page when a setting changes other controls; bursts coalesce into one rebuild.</summary>
+        private bool rebuildPending;
+        private void Rebuild()
+        {
+            if (rebuildPending) return;
+            rebuildPending = true;
+            Dispatcher.BeginInvoke(new Action(() => { rebuildPending = false; Build(); }), System.Windows.Threading.DispatcherPriority.Background);
+        }
 
         private void UpdateStats()
         {

@@ -61,7 +61,10 @@ namespace AIMeter
         {
             Header(L.T("Services"));
             Hint(L.T("Turn on only the services you use. On first run AI Meter turns on the ones it finds on this PC."));
-            foreach (var s in Services().Where(x => !CatalogueOnly(x))) ServiceLink(s);
+            page.Children.Add(ServiceToolbar());
+            serviceList = new StackPanel();
+            page.Children.Add(serviceList);
+            FillServiceList();
             var catalogues = Services().Where(CatalogueOnly).ToList();
             if (catalogues.Count > 0)
             {
@@ -80,10 +83,234 @@ namespace AIMeter
                      Button(L.T("Open folder"), () => Program.OpenFolder(Definitions.UserFolder), false))));
         }
 
-        private void ServiceLink(Service s)
+        /// <summary>Every non-catalogue service in the order Settings asks for: default, name, nameDesc, usage, usageLeft or manual.</summary>
+        private List<Service> OrderedServices()
+        {
+            var all = Services().Where(s => !CatalogueOnly(s)).ToList();
+            switch (S.ProviderSort ?? "default")
+            {
+                case "name":
+                    return all.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "nameDesc":
+                    return all.OrderByDescending(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usage":
+                    return all.OrderBy(s => UsageKeyOf(s, false)).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usageLeft":
+                    return all.OrderBy(s => UsageKeyOf(s, true)).ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "manual":
+                    if (S.ProviderOrder == null || S.ProviderOrder.Count == 0) return all;
+                    var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < S.ProviderOrder.Count; i++) if (!string.IsNullOrEmpty(S.ProviderOrder[i]) && !rank.ContainsKey(S.ProviderOrder[i])) rank[S.ProviderOrder[i]] = i;
+                    var ordered = all.Where(s => rank.ContainsKey(s.Id)).OrderBy(s => rank[s.Id]).ToList();
+                    ordered.AddRange(all.Where(s => !rank.ContainsKey(s.Id)));
+                    return ordered;
+                default:
+                    return all;
+            }
+        }
+
+        /// <summary>A service's usage ordering key, from the latest snapshot; services not yet read sort last.</summary>
+        private double UsageKeyOf(Service s, bool mostRemainingFirst)
+        {
+            var p = LastState(s.Id);
+            return p == null ? double.MaxValue : Snapshot.UsageSortKey(p, mostRemainingFirst);
+        }
+
+        private string serviceFilter = "";
+        private TextBox searchBox;
+        private StackPanel serviceList;
+        private TextBlock serviceCount;
+
+        /// <summary>
+        /// The search box, the number of services found and the sort menu, laid out as Windows Settings lays out
+        /// Apps › Installed apps: on the page itself, not in a card, with the search box above and the count and
+        /// "Sort by" on one line.
+        /// </summary>
+        private FrameworkElement ServiceToolbar()
+        {
+            var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var search = SearchField();
+            search.HorizontalAlignment = HorizontalAlignment.Left;
+            search.Margin = new Thickness(0, 0, 0, 16);
+            panel.Children.Add(search);
+
+            var bar = new DockPanel();
+            var sort = new StackPanel { Orientation = Orientation.Horizontal };
+            var icon = Ui.Glyph("\uE8CB", 14, "Text2");
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            icon.Margin = new Thickness(0, 0, 8, 0);
+            var label = Ui.Text(L.T("Sort by:"), 14, "Text2");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            label.Margin = new Thickness(0, 0, 8, 0);
+            sort.Children.Add(icon);
+            sort.Children.Add(label);
+            sort.Children.Add(SortCombo());
+            DockPanel.SetDock(sort, Dock.Right);
+            bar.Children.Add(sort);
+            serviceCount = Ui.Text("", 14, "Text");
+            serviceCount.VerticalAlignment = VerticalAlignment.Center;
+            bar.Children.Add(serviceCount);
+            panel.Children.Add(bar);
+            return panel;
+        }
+
+        /// <summary>
+        /// The services that match the search, in the chosen order, and their count. Typing refills only this list,
+        /// so the search box keeps its focus and caret.
+        /// </summary>
+        private void FillServiceList()
+        {
+            serviceList.Children.Clear();
+            bool manual = (S.ProviderSort ?? "default") == "manual";
+            var shown = OrderedServices().Where(s => NamesMatch(s, serviceFilter)).ToList();
+            serviceCount.Text = L.N(shown.Count, "{0} service found", "{0} services found");
+            if (manual)
+            {
+                var hint = Ui.Text(L.T("Drag the services to set their order."), 12, "Text3");
+                hint.TextWrapping = TextWrapping.Wrap;
+                hint.Margin = new Thickness(2, 0, 0, 8);
+                serviceList.Children.Add(hint);
+            }
+            foreach (var s in shown) serviceList.Children.Add(Card(manual ? DraggableServiceRow(s) : ServiceRow(s)));
+        }
+
+        /// <summary>The Fluent search box of Windows Settings: placeholder, magnifier on the right, accent border while focused; Esc clears it.</summary>
+        private FrameworkElement SearchField()
+        {
+            var box = new TextBox { FontSize = 14, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center, Text = serviceFilter };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
+            var placeholder = Ui.Text(L.T("Search services"), 14, "Text3");
+            placeholder.IsHitTestVisible = false;
+            placeholder.VerticalAlignment = VerticalAlignment.Center;
+            placeholder.Visibility = string.IsNullOrEmpty(serviceFilter) ? Visibility.Visible : Visibility.Collapsed;
+            var magnifier = Ui.Glyph("\uE721", 14, "Text2");
+            magnifier.VerticalAlignment = VerticalAlignment.Center;
+            magnifier.Margin = new Thickness(8, 0, 0, 0);
+            var dock = new DockPanel();
+            DockPanel.SetDock(magnifier, Dock.Right);
+            dock.Children.Add(magnifier);
+            var text = new Grid();
+            text.Children.Add(box);
+            text.Children.Add(placeholder);
+            dock.Children.Add(text);
+            var frame = new Border { Width = 320, Height = 32, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1, 1, 1, 2), Padding = new Thickness(11, 0, 11, 0), Child = dock, Cursor = Cursors.IBeam };
+            frame.SetResourceReference(Border.BackgroundProperty, "Control");
+            frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            frame.MouseLeftButtonDown += (o, e) => { box.Focus(); };
+            box.GotKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            box.LostKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            System.Windows.Automation.AutomationProperties.SetName(box, L.T("Search services"));
+            box.TextChanged += (o, e) =>
+            {
+                serviceFilter = box.Text;
+                placeholder.Visibility = string.IsNullOrEmpty(box.Text) ? Visibility.Visible : Visibility.Collapsed;
+                FillServiceList();
+            };
+            box.KeyDown += (o, e) => { if (e.Key == Key.Escape && box.Text.Length > 0) { box.Clear(); e.Handled = true; } };
+            searchBox = box;
+            return frame;
+        }
+
+        /// <summary>The sort menu, with the surfaces the order applies to in its tooltip.</summary>
+        private FrameworkElement SortCombo()
+        {
+            var cb = Combo(new[]
+            {
+                Tuple.Create("default", L.T("Default")),
+                Tuple.Create("name", L.T("Name (A to Z)")),
+                Tuple.Create("nameDesc", L.T("Name (Z to A)")),
+                Tuple.Create("usage", L.T("Usage (Most used)")),
+                Tuple.Create("usageLeft", L.T("Usage (Least used)")),
+                Tuple.Create("manual", L.T("Manual")),
+            }, S.ProviderSort ?? "default", v => { S.ProviderSort = v; Changed(); FillServiceList(); });
+            cb.MinWidth = 150;
+            cb.ToolTip = L.T("The order of the cards in the panel, the desktop widget and the taskbar pill.");
+            System.Windows.Automation.AutomationProperties.SetName(cb, L.T("Sort by:"));
+            return cb;
+        }
+
+        private static bool NamesMatch(Service s, string filter)
+        {
+            return string.IsNullOrEmpty(filter) || (s.Name ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>A manually orderable service row that can be dragged to a new position.</summary>
+        private FrameworkElement DraggableServiceRow(Service s)
+        {
+            var link = ServiceRow(s);
+            MakeDraggable(link, s.Id);
+            return link;
+        }
+
+        private void MakeDraggable(FrameworkElement row, string id)
+        {
+            var border = row as Border;
+            var start = new Point();
+            row.AllowDrop = true;
+            row.PreviewMouseLeftButtonDown += (o, e) => { start = e.GetPosition(row); };
+            row.MouseMove += (o, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed) return;
+                var p = e.GetPosition(row);
+                if (Math.Abs(p.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(p.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                DragDrop.DoDragDrop(row, new DataObject(typeof(string), id), DragDropEffects.Move);
+            };
+            row.DragEnter += (o, e) => { AcceptDrop(border, e, true); };
+            row.DragOver += (o, e) => { AcceptDrop(border, e, false); };
+            row.DragLeave += (o, e) => { Highlight(border, false); };
+            row.Drop += (o, e) =>
+            {
+                Highlight(border, false);
+                if (e.Data.GetDataPresent(typeof(string)))
+                    ReorderService((string)e.Data.GetData(typeof(string)), id);
+            };
+        }
+
+        /// <summary>Accept a service drag and highlight the hovered row; reject unknown payloads (e.g. selected text).</summary>
+        private static void AcceptDrop(Border row, DragEventArgs e, bool entering)
+        {
+            if (e.Data.GetDataPresent(typeof(string)))
+            {
+                if (entering) Highlight(row, true);
+                e.Effects = DragDropEffects.Move;
+            }
+            else e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>Highlight the drop-target row while dragging; the host border keeps its 1 px thickness throughout.</summary>
+        private static void Highlight(Border row, bool on)
+        {
+            if (row == null) return;
+            if (on) row.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            else row.BorderBrush = Brushes.Transparent;
+        }
+
+        /// <summary>Move a service to a new position (resolved by id, so a search filter can't shift it) and store the order.</summary>
+        private void ReorderService(string fromId, string toId)
+        {
+            var list = OrderedServices();
+            int from = list.FindIndex(s => string.Equals(s.Id, fromId, StringComparison.OrdinalIgnoreCase));
+            int to = list.FindIndex(s => string.Equals(s.Id, toId, StringComparison.OrdinalIgnoreCase));
+            if (from < 0 || to < 0 || from == to) return;
+            var moved = list[from];
+            list.RemoveAt(from);
+            list.Insert(to, moved);
+            S.ProviderOrder = list.Select(s => s.Id).ToList();
+            Changed();
+            // The drop is still being handled by a row of the list: refill it once that event has finished.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(FillServiceList));
+        }
+
+        private void ServiceLink(Service s) { Group(ServiceRow(s)); }
+
+        /// <summary>A service's row: logo, name, status, toggle and the link to its page.</summary>
+        private FrameworkElement ServiceRow(Service s)
         {
             var sv = s;
-            Group(Link(sv.Logo, sv.Name, StatusOf(sv), Toggle(sv.On, v => { sv.Set(v); Changed(); Rebuild(); }), () => Open("service:" + sv.Id)));
+            return Link(sv.Logo, sv.Name, StatusOf(sv), Toggle(sv.On, v => { sv.Set(v); Changed(); Rebuild(); }), () => Open("service:" + sv.Id));
         }
 
         /// <summary>Compact list status: off, authentication needed, the pill's selected limit, or a catalogue's model count.</summary>
