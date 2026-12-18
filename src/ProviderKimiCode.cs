@@ -41,22 +41,36 @@ namespace AIMeter
             public string FailureNotice;
         }
 
+        /// <summary>A loopback server the CLI announced, reduced to a fixed address family, port and scheme.</summary>
+        internal sealed class LoopbackServer
+        {
+            public bool Ipv6;
+            public int Port;
+            public bool Https;
+        }
+
         /// <summary>A stand-in for the short-lived CLI server, for tests.</summary>
         internal sealed class CliAnswer
         {
             public bool Ok;
-            public string Body, Origin, Token;
+            public string Body, Token;
+            public LoopbackServer Server;
         }
 
         internal Func<string> LocateCli = CliPath;   // Replaced by tests with a stand-in CLI.
         internal Func<bool> DetectCli = Detected;   // Replaced by tests that must not inspect this PC.
         internal bool UseApi = true;                // False in tests that isolate the CLI half.
-        internal static Func<string, CliAnswer> Ask = exe =>
+
+        private static readonly Func<string, CliAnswer> Ask = exe =>
         {
-            string body, origin, token;
-            bool ok = AskCli(exe, out body, out origin, out token);
-            return new CliAnswer { Ok = ok, Body = body, Origin = origin, Token = token };
+            string body, token;
+            LoopbackServer server;
+            bool ok = AskCli(exe, out body, out server, out token);
+            return new CliAnswer { Ok = ok, Body = body, Token = token, Server = server };
         };
+
+        /// <summary>Replaces the CLI call in tests; null in the app.</summary>
+        internal static Func<string, CliAnswer> AskOverride { get; set; }
 
         public KimiCodeProvider()
         {
@@ -304,7 +318,7 @@ namespace AIMeter
             r.CliMissing = exe == null;
             if (r.CliMissing) return r;
 
-            var answer = Ask(exe);
+            var answer = (AskOverride ?? Ask)(exe);
             if (!answer.Ok) { r.Failed = true; return r; }
             SaveRaw(answer.Body, answer.Token);
             var reply = ParseReply(answer.Body);
@@ -334,10 +348,10 @@ namespace AIMeter
         /// process tree is ended. Every fault — the CLI that cannot start, no ready line, a refused request — is
         /// reported as false and never reaches the card as an error.
         /// </summary>
-        private static bool AskCli(string exe, out string body, out string origin, out string token)
+        private static bool AskCli(string exe, out string body, out LoopbackServer server, out string token)
         {
             body = null;
-            origin = null;
+            server = null;
             token = null;
             Process p = null;
             try
@@ -345,8 +359,8 @@ namespace AIMeter
                 p = Start(exe);
                 p.ErrorDataReceived += (sender, e) => { };   // Start-up chatter is consumed, never shown.
                 p.BeginErrorReadLine();
-                if (!Ready(p, out origin, out token)) return false;
-                return ReadUsage(origin, token, out body);
+                if (!Ready(p, out server, out token)) return false;
+                return ReadUsage(server, token, out body);
             }
             catch (Exception) { return false; }   // A CLI that crashes, hangs or prints nothing must not break the card.
             finally
@@ -354,17 +368,24 @@ namespace AIMeter
                 if (p != null)
                 {
                     // Nothing in cleanup may escape: the child must always be stopped and disposed.
-                    try { if (origin != null && !p.HasExited) Shutdown(origin, token); } catch (Exception) { }
-                    try { if (!p.HasExited && (origin == null || !p.WaitForExit(5000))) KillTree(p); } catch (Exception) { }
+                    try { if (server != null && !p.HasExited) Shutdown(server, token); }
+                    catch (Exception) { /* The kill and dispose below must still run. */ }
+                    try { if (!p.HasExited && (server == null || !p.WaitForExit(5000))) KillTree(p); }
+                    catch (Exception) { /* The dispose below must still run. */ }
                     p.Dispose();
                 }
             }
         }
 
-        /// <summary>The CLI as a process of this user, without a window. A .cmd goes through cmd.exe with its quoting rules.</summary>
+        /// <summary>
+        /// The CLI as a process of this user, without a window. Both an .exe and a .cmd go through the fixed system
+        /// cmd.exe, and the CLI's path is passed in the environment rather than concatenated into the command line:
+        /// no part of the command is user input, so a path cannot become an injected argument.
+        /// </summary>
         private static Process Start(string exe)
         {
-            var psi = new ProcessStartInfo();
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /s /c \"\"%AIMETER_KIMI_CLI%\" " + ServerArgs + "\"");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.WorkingDirectory = Probe.Home;
@@ -372,16 +393,7 @@ namespace AIMeter
             psi.RedirectStandardError = true;
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
-            if (exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
-            {
-                psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-                psi.Arguments = "/d /s /c \"\"" + exe + "\" " + ServerArgs + "\"";
-            }
-            else
-            {
-                psi.FileName = exe;
-                psi.Arguments = ServerArgs;
-            }
+            psi.EnvironmentVariables["AIMETER_KIMI_CLI"] = exe;
             return Process.Start(psi);
         }
 
@@ -389,11 +401,12 @@ namespace AIMeter
         /// Reads the server's standard output until one line names the loopback origin and the ephemeral token,
         /// twelve seconds at most. Start-up logs and anything that is not that one JSON object are skipped.
         /// </summary>
-        private static bool Ready(Process p, out string origin, out string token)
+        private static bool Ready(Process p, out LoopbackServer server, out string token)
         {
-            origin = null;
+            server = null;
             token = null;
-            string foundOrigin = null, foundToken = null;
+            LoopbackServer foundServer = null;
+            string foundToken = null;
             var signal = new ManualResetEventSlim(false);
             p.EnableRaisingEvents = true;
             p.Exited += (sender, e) => signal.Set();
@@ -401,18 +414,19 @@ namespace AIMeter
             {
                 // Keep draining stdout for the whole life of the server: a chatty CLI must not fill the pipe and
                 // block. Only the first valid ready line counts.
-                string o, t;
-                if (signal.IsSet || e.Data == null || !TryParseReady(e.Data, out o, out t)) return;
-                foundOrigin = o;
+                LoopbackServer s;
+                string t;
+                if (signal.IsSet || e.Data == null || !TryParseServer(e.Data, out s, out t)) return;
+                foundServer = s;
                 foundToken = t;
                 signal.Set();
             };
             p.BeginOutputReadLine();
             if (p.HasExited) return false;
             if (!signal.Wait(ReadyTimeout)) return false;
-            origin = foundOrigin;
+            server = foundServer;
             token = foundToken;
-            return origin != null && token != null;
+            return server != null && token != null;
         }
 
         /// <summary>
@@ -422,7 +436,20 @@ namespace AIMeter
         /// </summary>
         internal static bool TryParseReady(string line, out string origin, out string token)
         {
-            origin = null;
+            LoopbackServer server;
+            if (!TryParseServer(line, out server, out token)) { origin = null; return false; }
+            string host = server.Ipv6 ? "[::1]" : "127.0.0.1";
+            origin = (server.Https ? "https" : "http") + "://" + host + ":" + server.Port.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        /// <summary>
+        /// The same ready line for the request path. The address is reduced to a loopback family and port, so the
+        /// request methods never see a URL that came from the CLI: the host is chosen from constants.
+        /// </summary>
+        private static bool TryParseServer(string line, out LoopbackServer server, out string token)
+        {
+            server = null;
             token = null;
             var ready = Json.Parse(line);
             if (ready == null) return false;
@@ -431,16 +458,21 @@ namespace AIMeter
             Uri uri;
             if (string.IsNullOrEmpty(o) || string.IsNullOrEmpty(t) || t.Any(char.IsControl) || !Uri.TryCreate(o, UriKind.Absolute, out uri)
                 || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || !uri.IsLoopback || !string.IsNullOrEmpty(uri.UserInfo)) return false;
-            origin = uri.GetLeftPart(UriPartial.Authority);
+            server = new LoopbackServer
+            {
+                Ipv6 = uri.HostNameType == UriHostNameType.IPv6,
+                Port = uri.Port,
+                Https = uri.Scheme == Uri.UriSchemeHttps,
+            };
             token = t;
             return true;
         }
 
         /// <summary>The usage answer of the server's own endpoint, or false when it refused or could not answer.</summary>
-        private static bool ReadUsage(string origin, string token, out string body)
+        private static bool ReadUsage(LoopbackServer server, string token, out string body)
         {
             body = null;
-            var req = (HttpWebRequest)WebRequest.Create(Endpoint(origin, "/api/v1/oauth/usage"));
+            var req = (HttpWebRequest)WebRequest.Create(RequestUri(server, "/api/v1/oauth/usage"));
             req.Method = "GET";
             // Accept and User-Agent are restricted headers on .NET Framework: only their properties set them.
             req.Accept = "application/json";
@@ -464,11 +496,11 @@ namespace AIMeter
         }
 
         /// <summary>Asks the server to stop through its own endpoint; a short request whose errors are all ignored.</summary>
-        private static void Shutdown(string origin, string token)
+        private static void Shutdown(LoopbackServer server, string token)
         {
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create(Endpoint(origin, "/api/v1/shutdown"));
+                var req = (HttpWebRequest)WebRequest.Create(RequestUri(server, "/api/v1/shutdown"));
                 req.Method = "POST";
                 req.Accept = "application/json";
                 req.UserAgent = "ai-meter/" + Controller.Version;
@@ -480,17 +512,13 @@ namespace AIMeter
                 req.ReadWriteTimeout = 3000;
                 using (var resp = (HttpWebResponse)req.GetResponse()) { }
             }
-            catch (WebException) { }
-            catch (InvalidOperationException) { }
-            catch (NotSupportedException) { }
-            catch (ArgumentException) { }
-            catch (UriFormatException) { }
-            catch (IOException) { }
+            catch (Exception) { /* Shutdown is best effort: the caller kills the process next. */ }
         }
 
-        private static string Endpoint(string origin, string path)
+        private static Uri RequestUri(LoopbackServer server, string path)
         {
-            return origin.TrimEnd('/') + path;
+            string host = server.Ipv6 ? IPAddress.IPv6Loopback.ToString() : IPAddress.Loopback.ToString();
+            return new UriBuilder(server.Https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp, host, server.Port, path).Uri;
         }
 
         /// <summary>A successful answer for diagnostics, with the ephemeral session token scrubbed out of it.</summary>
@@ -499,9 +527,7 @@ namespace AIMeter
             if (string.IsNullOrEmpty(text)) return;
             if (!string.IsNullOrEmpty(token)) text = text.Replace(token, "…");
             try { File.WriteAllText(Path.Combine(Settings.Folder, "kimi-code-usage-raw.json"), text, new UTF8Encoding(false)); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            catch (InvalidOperationException) { }
+            catch (Exception) { /* Diagnostics must never break collection. */ }
         }
 
         /// <summary>The response body, or null when it is larger than a usage answer can be.</summary>
@@ -529,8 +555,8 @@ namespace AIMeter
                 Probe.Run("taskkill.exe", "/PID " + p.Id.ToString(CultureInfo.InvariantCulture) + " /T /F", 10000, null);
                 if (!p.HasExited) p.Kill();
             }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { /* The process already exited. */ }
+            catch (System.ComponentModel.Win32Exception) { /* It cannot be killed; nothing else to do. */ }
         }
 
         // ================================================================ the usage answer
@@ -666,8 +692,8 @@ namespace AIMeter
                 if (unix.HasValue && unix.Value > 0 && !double.IsNaN(unix.Value) && !double.IsInfinity(unix.Value))
                 {
                     try { return unix.Value >= 1e11 ? Json.FromUnixMs(unix.Value) : Json.FromUnix(unix.Value); }
-                    catch (ArgumentOutOfRangeException) { }
-                    catch (OverflowException) { }
+                    catch (ArgumentOutOfRangeException) { /* A date outside DateTime's range is no reset. */ }
+                    catch (OverflowException) { /* A huge JSON number is no reset. */ }
                 }
             }
             return null;

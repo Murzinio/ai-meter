@@ -324,10 +324,10 @@ namespace AIMeter
         /// <summary>A slow CLI read runs off the collection thread; a refresh asked for during it joins that read.</summary>
         private static void BackgroundRefreshJoins()
         {
-            var previousAsk = KimiCodeProvider.Ask;
+            var previousAsk = KimiCodeProvider.AskOverride;
             var finished = new ManualResetEvent(false);
             var provider = new KimiCodeProvider { LocateCli = () => "kimi.exe", DetectCli = () => true, UseApi = false };
-            KimiCodeProvider.Ask = exe =>
+            KimiCodeProvider.AskOverride = exe =>
             {
                 Thread.Sleep(150);
                 return new KimiCodeProvider.CliAnswer
@@ -353,7 +353,7 @@ namespace AIMeter
             }
             finally
             {
-                KimiCodeProvider.Ask = previousAsk;
+                KimiCodeProvider.AskOverride = previousAsk;
                 finished.WaitOne(15000);   // A further read, if one started, ends before its file goes.
                 finished.Dispose();
             }
