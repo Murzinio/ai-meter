@@ -90,14 +90,14 @@ namespace AIMeter
             var right = new StackPanel { Orientation = Orientation.Horizontal };
             if (control != null) right.Children.Add(control);
             right.Children.Add(chev);
-            var host = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(5), Child = Row(icon, title, description, right) };
+            var host = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = Row(icon, title, description, right) };
             host.MouseEnter += (o, e) => host.SetResourceReference(Border.BackgroundProperty, "SubtleHover");
             host.MouseLeave += (o, e) => host.Background = Brushes.Transparent;
             host.MouseLeftButtonUp += (o, e) =>
             {
-                // Do not navigate when the toggle is clicked.
+                // Do not navigate when the toggle or a reorder button is clicked.
                 var d = e.OriginalSource as DependencyObject;
-                while (d != null && d != host) { if (d is CheckBox) return; d = VisualTreeHelper.GetParent(d); }
+                while (d != null && d != host) { if (d is CheckBox || d is Button) return; d = VisualTreeHelper.GetParent(d); }
                 open();
             };
             System.Windows.Automation.AutomationProperties.SetName(host, title);

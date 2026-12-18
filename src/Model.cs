@@ -328,8 +328,61 @@ namespace AIMeter
         /// <summary>Every service read, including catalogue-only ones; MCP tools use them all.</summary>
         public List<ProviderState> Providers = new List<ProviderState>();
 
-        /// <summary>The services the taskbar, panel, widget and tooltips show: all but catalogue-only ones.</summary>
-        public List<ProviderState> Shown { get { return Providers.Where(p => !p.CatalogueOnly).ToList(); } }
+        /// <summary>The services the taskbar, panel, widget and tooltips show: all but catalogue-only ones, in the order Settings asks for.</summary>
+        public List<ProviderState> Shown { get { return Ordered(Providers.Where(p => !p.CatalogueOnly)); } }
+
+        /// <summary>
+        /// The same services in the order Settings asks for: "name" (A to Z) / "nameDesc" (Z to A), "usage" (most used first)
+        /// / "usageLeft" (least used first), "manual" (the stored ProviderOrder, then the rest), or the default order.
+        /// </summary>
+        internal static List<ProviderState> Ordered(IEnumerable<ProviderState> services)
+        {
+            var list = services.ToList();
+            var s = Settings.Current;
+            if (s == null) return list;
+            switch (s.ProviderSort)
+            {
+                case "name":
+                    return list.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "nameDesc":
+                    return list.OrderByDescending(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usage":
+                    return list.OrderBy(p => UsageSortKey(p, false)).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "usageLeft":
+                    return list.OrderBy(p => UsageSortKey(p, true)).ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                case "manual":
+                    if (s.ProviderOrder == null || s.ProviderOrder.Count == 0) return list;
+                    var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < s.ProviderOrder.Count; i++) if (!string.IsNullOrEmpty(s.ProviderOrder[i]) && !rank.ContainsKey(s.ProviderOrder[i])) rank[s.ProviderOrder[i]] = i;
+                    var manual = new List<ProviderState>();
+                    var rest = new List<ProviderState>();
+                    foreach (var p in list) if (rank.ContainsKey(p.Id)) manual.Add(p); else rest.Add(p);
+                    manual.Sort((a, b) => rank[a.Id].CompareTo(rank[b.Id]));
+                    manual.AddRange(rest);
+                    return manual;
+                default:
+                    return list;
+            }
+        }
+
+        /// <summary>Whether the provider has a readable usage percentage, and its remaining share (0..100) when it does.</summary>
+        internal static bool TryUsageRank(ProviderState p, out double remaining)
+        {
+            remaining = 0;
+            if (p.Usage == null) return false;
+            var w = Ui.Primary(p);
+            if (w == null || !w.HasPercent) w = p.Usage.Windows.FirstOrDefault(x => x.HasPercent);
+            if (w == null) return false;
+            remaining = w.Remaining;
+            return !double.IsNaN(remaining) && !double.IsInfinity(remaining);
+        }
+
+        /// <summary>The ordering key for a provider by usage: remaining, negated for "most remaining first"; unreadable usage sorts last.</summary>
+        internal static double UsageSortKey(ProviderState p, bool mostRemainingFirst)
+        {
+            double remaining;
+            return TryUsageRank(p, out remaining) ? (mostRemainingFirst ? -remaining : remaining) : double.MaxValue;
+        }
 
         /// <summary>Compact render signature, including the current minute for time-sensitive text.</summary>
         public string Signature()

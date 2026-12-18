@@ -97,6 +97,7 @@ namespace AIMeter
             OrcaRouterTests.Register(Test);
             ManagedPiTests.Register(Test);
             PillTests.Register(Test);
+            OrderTests.Register(Test);
             OffPeakTests.Register(Test);
             CodexTests.Register(Test);
             RegisterMuse();
