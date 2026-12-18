@@ -139,20 +139,21 @@ namespace AIMeter
                             Label = "Weekly usage breakdown", Suffix = part.Key, Amount = part.Value, AmountUnit = "percent", NoBar = true }));
                         foreach (var window in windows)
                         {
-                            if (window.CachedAt.HasValue) continue;
+                            if (window.Unidentified || window.CachedAt.HasValue) continue;
+                            string account = window.Account ?? usage.Identity;
                             double? percent = window.HasPercent && Finite(window.Used) ? (double?)window.Used : null;
                             double? amount = window.Amount.HasValue && Finite(window.Amount.Value) ? window.Amount : null;
                             double? spent = window.Spent != null && Finite(window.Spent.Used) ? (double?)window.Spent.Used : null;
                             bool hasValue = percent.HasValue || amount.HasValue || spent.HasValue;
                             string quality = hasValue ? (window.IsEstimated ? "estimated" : "measured") : window.RightText == "unlimited" ? "unlimited" : "unavailable";
                             db.Execute("INSERT OR IGNORE INTO observations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                provider.Id, Hash(provider.Id + "|" + (usage.Identity ?? "unidentified")), window.Key, Stamp(window.MeasuredAt ?? usage.At), Math.Max(now, Stamp(window.MeasuredAt ?? usage.At)),
+                                provider.Id, Hash(provider.Id + "|" + (account ?? "unidentified")), window.Key, Stamp(window.MeasuredAt ?? usage.At), Math.Max(now, Stamp(window.MeasuredAt ?? usage.At)),
                                 window.ResetsAt.HasValue ? (object)Stamp(window.ResetsAt.Value) : null,
                                 window.StartedAt.HasValue ? (object)Stamp(window.StartedAt.Value) : null,
                                 percent, spent,
                                 window.Spent != null && Finite(window.Spent.Limit) ? (object)window.Spent.Limit : null,
                                 window.Spent == null ? null : window.Spent.Currency, quality,
-                                (usage.Source ?? "unknown") + (usage.Identity == null ? ":unidentified-account" : ""), provider.Plan,
+                                (usage.Source ?? "unknown") + (account == null ? ":unidentified-account" : ""), provider.Plan,
                                 amount, window.AmountUnit);
                         }
                     }

@@ -35,8 +35,11 @@ namespace AIMeter
             test("A slow CLI read runs in the background and a refresh joins it", BackgroundRefreshJoins);
             test("The unified Kimi service uses the Moonshot mark", SharedLogo);
             test("The unified card carries the API balance and the CLI quotas", MergesAccounts);
+            test("Merging keeps each account's time and cache state", MergeKeepsTimesAndAccounts);
+            test("An unidentified CLI quota does not generate tips", UnidentifiedTips);
             test("A CLI reading hides the optional API key prompt", CliOnly);
             test("An API reading does not nag about a CLI that is not installed", ApiOnly);
+            test("A CLI found outside definition detection enables the service", MachinePathDetection);
             test("Settings keep the Kimi choice and drop the separate cards", SettingsMigration);
             test("The draft definitions are gone and Moonshot's remains", DraftsGone);
         }
@@ -56,7 +59,7 @@ namespace AIMeter
             var reply = KimiCodeProvider.ParseReply(RealAnswer);
             Assert(reply != null && !reply.SignedOut && !reply.NoQuota, "The real answer was not read.");
             Assert(reply.Usage != null && reply.Usage.Windows.Count == 2, "The real answer did not give exactly the 5-hour and one monthly window.");
-            Assert(reply.Usage.Source == "live" && reply.Usage.Identity == "kimi-code-cli", "The reading was not marked as the CLI's live reading.");
+            Assert(reply.Usage.Source == "live" && reply.Usage.Identity == null, "The reading was not marked as the CLI's unidentified live reading.");
             var five = reply.Usage.Windows[0];
             Assert(five.Label == "5-hour quota" && five.Short == UsageWindow.ShortFiveHours && Math.Abs(five.Used - 100) < 0.001,
                 "The 5-hour pool was not read as a full window.");
@@ -188,6 +191,16 @@ namespace AIMeter
                 "An unexpected kind was treated as an empty account.");
             Assert(KimiCodeProvider.ParseReply("{\"code\":0,\"msg\":\"success\"}") == null,
                 "An answer without a result was treated as an empty account.");
+            var outer401 = KimiCodeProvider.ParseReply("{\"code\":401,\"msg\":\"unauthorized\",\"data\":{\"kind\":\"error\",\"message\":\"expired\"}}");
+            Assert(outer401 != null && outer401.SignedOut && outer401.Error == null,
+                "An outer 401 without a nested status was not a sign-out.");
+            var outer403 = KimiCodeProvider.ParseReply("{\"code\":403,\"msg\":\"forbidden\",\"data\":{\"kind\":\"error\",\"message\":\"expired\"}}");
+            Assert(outer403 != null && outer403.SignedOut && outer403.Error == null,
+                "An outer 403 without a nested status was not a sign-out.");
+            Assert(KimiCodeProvider.ParseReply("{\"code\":0,\"data\":{\"kind\":\"mystery\",\"quota\":{}}}") == null,
+                "An unknown kind with a quota object was treated as an empty account.");
+            var bare = KimiCodeProvider.ParseReply("{\"quota\":{}}");
+            Assert(bare != null && bare.NoQuota, "A bare legacy success without windows was not an empty account.");
         }
 
         private static void NumericExtremes()
@@ -311,6 +324,10 @@ namespace AIMeter
                 File.WriteAllText(cmd, "@echo off");
                 Assert(KimiCodeProvider.CliPath(home) == cmd, "The CLI shim in the home folder was not found.");
                 File.Delete(cmd);
+                string plain = Path.Combine(bin, "kimi");
+                File.WriteAllText(plain, "not a program; never run");
+                Assert(KimiCodeProvider.CliPath(home) == plain, "The extensionless CLI in the home folder was not found.");
+                File.Delete(plain);
                 Assert(KimiCodeProvider.CliPath(home) == null, "A missing CLI was reported found.");
             }
             finally
@@ -396,11 +413,11 @@ namespace AIMeter
             {
                 Source = "live",
                 At = DateTime.Now,
-                Identity = "kimi-code-cli",
+                Identity = null,
                 Windows =
                 {
-                    new UsageWindow { Label = "5-hour quota", Short = UsageWindow.ShortFiveHours, Used = 100 },
-                    new UsageWindow { Label = "Monthly quota", Short = UsageWindow.ShortMonth, Used = 12.41 },
+                    new UsageWindow { Label = "5-hour quota", Short = UsageWindow.ShortFiveHours, Used = 100, Unidentified = true },
+                    new UsageWindow { Label = "Monthly quota", Short = UsageWindow.ShortMonth, Used = 12.41, Unidentified = true },
                 },
             };
         }
@@ -415,7 +432,56 @@ namespace AIMeter
             Assert(st.Usage.Windows[0].Label == "Balance" && st.Usage.Windows[1].Short == UsageWindow.ShortFiveHours,
                 "The API balance and CLI quotas were not combined in order.");
             Assert(st.Usage.Identity == "moonshot-key" && st.Usage.Source == "live", "The combined reading lost its scope.");
+            Assert(!st.Usage.Windows[0].Unidentified, "The API balance lost its account scope.");
+            Assert(st.Usage.Windows[1].Unidentified && st.Usage.Windows[2].Unidentified,
+                "The CLI quotas were attributed to an account the CLI did not name.");
             Assert(!st.NeedsLogin && !st.CanSignIn && st.Notice == null, "A working unified card asked for sign-in.");
+        }
+
+        private static void MergeKeepsTimesAndAccounts()
+        {
+            var apiAt = DateTime.Now.AddMinutes(-20);
+            var cliAt = DateTime.Now.AddMinutes(-1);
+            var apiUsage = ApiBalance();
+            apiUsage.At = apiAt;
+            apiUsage.Source = "live";
+            var cliUsage = CliQuotas();
+            cliUsage.At = cliAt;
+            cliUsage.Source = "cache";
+            var st = KimiCodeProvider.Merge(
+                new ProviderState { Id = "moonshot", Name = "Kimi (Moonshot)", Usage = apiUsage },
+                new ProviderState { Id = "moonshot", Usage = cliUsage }, true);
+            var apiRow = st.Usage.Windows[0];
+            Assert(apiRow.MeasuredAt == apiAt && !apiRow.CachedAt.HasValue && !apiRow.Unidentified,
+                "The API row borrowed the CLI's time or cache state.");
+            var cliRows = st.Usage.Windows.GetRange(1, 2);
+            foreach (var w in cliRows)
+                Assert(w.MeasuredAt == cliAt && w.CachedAt == cliAt && w.Unidentified,
+                    "A cached CLI row was made live or attributed to the API account.");
+            Assert(st.Usage.Source == "live" && st.Usage.At == cliAt,
+                "The merged reading did not keep the live half's source and latest time.");
+        }
+
+        private static void UnidentifiedTips()
+        {
+            var usage = new Usage
+            {
+                Source = "live",
+                At = DateTime.Now,
+                Identity = "moonshot-key",
+                Windows =
+                {
+                    new UsageWindow
+                    {
+                        Label = "5-hour quota", Short = UsageWindow.ShortFiveHours, Used = 10,
+                        ResetsAt = DateTime.Now.AddHours(1), Unidentified = true,
+                    },
+                },
+            };
+            var state = new ProviderState { Id = "moonshot", Name = "Kimi (Moonshot)", Usage = usage };
+            var settings = new Settings { TipsUnused = true, TipsShort = true, TipsWait = true };
+            Assert(Alerts.TipFor(state, settings, DateTime.Now) == null,
+                "An unidentified CLI quota produced an account tip.");
         }
 
         private static void CliOnly()
@@ -443,6 +509,19 @@ namespace AIMeter
             st = KimiCodeProvider.Merge(api, signedOut, true);
             Assert(st.Notice == signedOut.Notice && !st.NeedsLogin && !st.CanSignIn,
                 "A present but signed-out CLI did not explain its missing quotas.");
+        }
+
+        private static void MachinePathDetection()
+        {
+            string repository = Environment.GetEnvironmentVariable("AIMETER_REPOSITORY");
+            Assert(repository != null && Directory.Exists(repository), "The tests were not pointed at the repository.");
+            var def = ServiceDefinition.FromJson(File.ReadAllText(Path.Combine(repository, "providers", "moonshot.json")), "built-in");
+            var provider = new KimiCodeProvider(def) { DetectCli = () => true };
+            var settings = new Settings();
+            settings.Services.Remove(KimiCodeProvider.ServiceId);
+            Assert(provider.Enabled(settings), "A CLI found outside definition detection did not enable the service.");
+            settings.Services[KimiCodeProvider.ServiceId] = false;
+            Assert(!provider.Enabled(settings), "Detection overrode the user's explicit off.");
         }
 
         private static void SettingsMigration()

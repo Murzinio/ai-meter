@@ -24,6 +24,7 @@ namespace AIMeter
         private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(12);
         private const int MaxBody = 1 << 20;
 
+        private readonly ServiceDefinition definition;
         private readonly DefinedProvider api;
         private readonly BackgroundRead<Reading> reading = new BackgroundRead<Reading>("kimi-code");
         private readonly object due = new object();
@@ -104,8 +105,13 @@ namespace AIMeter
         internal static Func<string, CliAnswer> AskOverride { get; set; }
 
         public KimiCodeProvider()
+            : this(Definitions.Get(ServiceId))
         {
-            var definition = Definitions.Get(ServiceId);
+        }
+
+        internal KimiCodeProvider(ServiceDefinition definition)
+        {
+            this.definition = definition;
             api = definition == null ? null : new DefinedProvider(definition);
         }
 
@@ -174,8 +180,11 @@ namespace AIMeter
 
         public override bool Enabled(Settings s)
         {
-            var definition = Definitions.Get(ServiceId);
-            return definition != null && s.ServiceOn(definition);
+            if (definition == null) return false;
+            bool on;
+            if (s.Services.TryGetValue(definition.Id, out on)) return on;
+            // Definition detection covers the process/user PATH; the CLI reader also sees the machine PATH.
+            return !definition.CatalogueOnly && (definition.Detected() || DetectCli());
         }
 
         public override void InvalidateNetwork()
@@ -201,7 +210,7 @@ namespace AIMeter
         /// </summary>
         internal static string CliPath()
         {
-            return CliPath(Probe.Home) ?? OnAnyPath("kimi.exe") ?? OnAnyPath("kimi.cmd");
+            return CliPath(Probe.Home) ?? OnAnyPath("kimi.exe") ?? OnAnyPath("kimi.cmd") ?? OnAnyPath("kimi");
         }
 
         /// <summary>The CLI in one home directory: home\.kimi-code\bin. Reads nothing but names, for tests.</summary>
@@ -210,7 +219,9 @@ namespace AIMeter
             string exe = Path.Combine(home ?? "", ".kimi-code", "bin", "kimi.exe");
             if (File.Exists(exe)) return exe;
             string cmd = Path.Combine(home ?? "", ".kimi-code", "bin", "kimi.cmd");
-            return File.Exists(cmd) ? cmd : null;
+            if (File.Exists(cmd)) return cmd;
+            string plain = Path.Combine(home ?? "", ".kimi-code", "bin", "kimi");
+            return File.Exists(plain) ? plain : null;
         }
 
         /// <summary>The program on the process, user or system (machine) PATH.</summary>
@@ -300,13 +311,7 @@ namespace AIMeter
 
             Usage apiUsage = api == null ? null : api.Usage;
             Usage cliUsage = cli.Usage;
-            if (apiUsage != null && cliUsage != null)
-            {
-                var both = apiUsage.With(cliUsage.Windows);
-                both.Source = apiUsage.Source == "live" || cliUsage.Source == "live" ? "live" : apiUsage.Source;
-                both.At = apiUsage.At > cliUsage.At ? apiUsage.At : cliUsage.At;
-                st.Usage = both;
-            }
+            if (apiUsage != null && cliUsage != null) st.Usage = MergeUsages(apiUsage, cliUsage);
             else st.Usage = apiUsage ?? cliUsage;
 
             if (cliUsage != null)
@@ -335,6 +340,62 @@ namespace AIMeter
                 st.Notice = cli.Notice;
             }
             return st;
+        }
+
+        /// <summary>
+        /// Combine two readings without lending one account's timestamp or identity to the other. Each window keeps
+        /// its own measurement and cached state; the API's account scope covers its rows, while CLI rows are marked
+        /// unidentified because the CLI answer carries no account id.
+        /// </summary>
+        private static Usage MergeUsages(Usage api, Usage cli)
+        {
+            var merged = new Usage
+            {
+                Source = api.Source == "cache" && cli.Source == "cache" ? "cache" : "live",
+                Idle = api.Idle || cli.Idle,
+                At = api.At > cli.At ? api.At : cli.At,
+                Identity = api.Identity,
+                Breakdown = api.Breakdown,
+                CreditsNote = api.CreditsNote,
+                ExtraActive = api.ExtraActive,
+                CreditsAvailable = api.CreditsAvailable,
+                SignIn = api.SignIn,
+                SpendNote = api.SpendNote,
+                TodayModels = api.TodayModels,
+            };
+            foreach (var w in api.Windows) merged.Windows.Add(CopyWindow(w, api.At, api.Source == "cache", false));
+            foreach (var w in cli.Windows) merged.Windows.Add(CopyWindow(w, cli.At, cli.Source == "cache", true));
+            return merged;
+        }
+
+        /// <summary>A window with its own measurement time and cached state, never a borrowed one.</summary>
+        private static UsageWindow CopyWindow(UsageWindow w, DateTime at, bool cached, bool unidentified)
+        {
+            return new UsageWindow
+            {
+                Label = w.Label,
+                DisplayLabel = w.DisplayLabel,
+                Suffix = w.Suffix,
+                Short = w.Short,
+                Used = w.Used,
+                ResetsAt = w.ResetsAt,
+                StartedAt = w.StartedAt,
+                Spent = w.Spent,
+                RightText = w.RightText,
+                Detail = w.Detail,
+                NoBar = w.NoBar,
+                RunsOutAt = w.RunsOutAt,
+                PacePerHour = w.PacePerHour,
+                Budget = w.Budget,
+                Hidden = w.Hidden,
+                CachedAt = w.CachedAt ?? (cached ? at : (DateTime?)null),
+                MeasuredAt = w.MeasuredAt ?? at,
+                Account = w.Account,
+                Unidentified = w.Unidentified || unidentified,
+                Amount = w.Amount,
+                AmountUnit = w.AmountUnit,
+                IsEstimated = w.IsEstimated,
+            };
         }
 
         /// <summary>
@@ -604,26 +665,28 @@ namespace AIMeter
             // The server answers {code,msg,data:{kind,...}}; older builds and tests may give the result itself.
             var data = Json.Obj(envelope, "data") ?? envelope;
             string kind = Json.Str(data, "kind");
+            double? code = Number(envelope, "code");
+            bool outerAuth = code.HasValue && (Math.Abs(code.Value - 401) < 0.001 || Math.Abs(code.Value - 403) < 0.001);
             if (kind == "error")
             {
                 var error = new KimiUsageReply();
                 double? status = Number(data, "status");
-                if (status.HasValue && (Math.Abs(status.Value - 401) < 0.001 || Math.Abs(status.Value - 403) < 0.001)) error.SignedOut = true;
+                if (outerAuth || (status.HasValue && (Math.Abs(status.Value - 401) < 0.001 || Math.Abs(status.Value - 403) < 0.001))) error.SignedOut = true;
                 else error.Error = Json.Str(data, "message");
                 return error;
             }
-            double? code = Number(envelope, "code");
             if (code.HasValue && Math.Abs(code.Value) >= 0.001)
             {
                 // An outer error, such as a proxy's {"code":500,"msg":"..."}: a failure, not an empty account.
-                if (Math.Abs(code.Value - 401) < 0.001 || Math.Abs(code.Value - 403) < 0.001) return new KimiUsageReply { SignedOut = true };
+                if (outerAuth) return new KimiUsageReply { SignedOut = true };
                 return new KimiUsageReply { Error = Json.Str(envelope, "msg") ?? Json.Str(data, "message") };
             }
             var quota = Json.Obj(data, "quota");
             var usage = Windows(Json.Obj(quota, "usages"));
             if (usage != null) return new KimiUsageReply { Usage = usage };
-            // Only a real success answer with no windows is a free account; an unknown shape is a failed read.
-            return kind == "ok" || quota != null ? new KimiUsageReply { NoQuota = true } : null;
+            // A success answer with no windows is an empty account. A bare legacy result (no kind) with a quota
+            // object is too; an unknown kind is a failed read even when it carries a quota object.
+            return kind == "ok" || (string.IsNullOrEmpty(kind) && quota != null) ? new KimiUsageReply { NoQuota = true } : null;
         }
 
         /// <summary>The windows of one usage answer, or null when none of its pools names a ratio.</summary>
@@ -662,7 +725,7 @@ namespace AIMeter
             else if (code != null) windows.Add(Window(code, "Monthly quota", UsageWindow.ShortMonth));
 
             if (windows.Count == 0) return null;
-            return new Usage { Source = "live", At = DateTime.Now, Identity = "kimi-code-cli", Windows = windows };
+            return new Usage { Source = "live", At = DateTime.Now, Windows = windows };
         }
 
         /// <summary>The first pool of the row's names that carries a usable ratio, skipping a present but unusable one.</summary>
@@ -685,7 +748,7 @@ namespace AIMeter
         private static UsageWindow Window(Dictionary<string, object> pool, string label, string shortCode)
         {
             double ratio = Ratio(pool).Value;
-            return new UsageWindow { Label = label, Short = shortCode, Used = Math.Max(0, Math.Min(100, ratio * 100)), ResetsAt = Reset(pool) };
+            return new UsageWindow { Label = label, Short = shortCode, Used = Math.Max(0, Math.Min(100, ratio * 100)), ResetsAt = Reset(pool), Unidentified = true };
         }
 
         /// <summary>How much of a pool is used: a usedRatio fraction when the answer names one, else the used count against its limit. A ratio of zero is a real, empty pool.</summary>

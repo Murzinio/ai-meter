@@ -78,13 +78,13 @@ namespace AIMeter
             Section(L.T("When a limit resets"));
             Hint(L.T("Every time these limits reset, at the time the service announces:"));
             var providers = C.Last == null ? new List<ProviderState>() : C.Last.Providers
-                .Where(p => p.Models == null && p.Usage != null && p.Usage.Windows.Any(w => w.HasPercent && (w.ResetsAt.HasValue || w.Length.HasValue))).ToList();
+                .Where(p => p.Models == null && p.Usage != null && p.Usage.Windows.Any(w => !w.Unidentified && w.HasPercent && (w.ResetsAt.HasValue || w.Length.HasValue))).ToList();
             if (providers.Count == 0) Group(Row(null, L.T("No limits yet"), L.T("They appear here after the first update of the services you turned on"), null));
             foreach (var p in providers)
             {
                 var pp = p;
                 var rows = new List<FrameworkElement> { Row(Ui.Logo(pp.Id, 24), pp.Name, null, null) };
-                foreach (var w in pp.Usage.Windows.Where(x => x.HasPercent && (x.ResetsAt.HasValue || x.Length.HasValue)))
+                foreach (var w in pp.Usage.Windows.Where(x => !x.Unidentified && x.HasPercent && (x.ResetsAt.HasValue || x.Length.HasValue)))
                 {
                     var ww = w;
                     string key = pp.Id + "|" + ww.Key;

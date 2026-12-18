@@ -28,16 +28,18 @@ namespace AIMeter
                 {
                     w.RunsOutAt = null;
                     w.PacePerHour = null;
-                    if (!w.HasPercent || !w.ResetsAt.HasValue || w.Used >= 100) continue;
-                    string key = p.Id + "|" + w.Label + "|" + w.Suffix;
+                    if (w.Unidentified || !w.HasPercent || !w.ResetsAt.HasValue || w.Used >= 100) continue;
+                    string account = w.Account ?? p.Usage.Identity;
+                    string key = p.Id + "|" + account + "|" + w.Label + "|" + w.Suffix;
                     Track t;
                     if (!tracks.TryGetValue(key, out t)) tracks[key] = t = new Track();
-                    if (t.Identity != p.Usage.Identity) { t.Samples.Clear(); t.Identity = p.Usage.Identity; }
+                    if (t.Identity != account) { t.Samples.Clear(); t.Identity = account; }
                     // Discard previous samples when the limit enters a new window.
                     if (t.Reset.HasValue && Math.Abs((w.ResetsAt.Value - t.Reset.Value).TotalMinutes) > 10) t.Samples.Clear();
                     t.Reset = w.ResetsAt;
-                    if (p.Usage.Source != "cache" && (t.Samples.Count == 0 || t.Samples[t.Samples.Count - 1].At != p.Usage.At))
-                        t.Samples.Add(new Sample { At = p.Usage.At, Used = w.Used });
+                    DateTime measured = w.MeasuredAt ?? p.Usage.At;
+                    if (p.Usage.Source != "cache" && !w.CachedAt.HasValue && (t.Samples.Count == 0 || t.Samples[t.Samples.Count - 1].At != measured))
+                        t.Samples.Add(new Sample { At = measured, Used = w.Used });
                     t.Samples.RemoveAll(x => (now - x.At).TotalMinutes > 90);
                     w.PacePerHour = Pace(t.Samples, w, now);
                     w.RunsOutAt = RunsOut(t.Samples, w, now);
@@ -149,7 +151,10 @@ namespace AIMeter
                 if (!settings.NotifyResets.TryGetValue(kv.Key, out on) || !on) continue;
                 string id = kv.Key.Substring(0, Math.Max(0, kv.Key.IndexOf('|')));
                 var provider = s.Providers.FirstOrDefault(p => p.Id == id);
-                if (provider == null || provider.Usage == null || st.Identity != provider.Usage.Identity) continue;
+                if (provider == null || provider.Usage == null) continue;
+                var window = provider.Usage.Windows.FirstOrDefault(w => kv.Key == provider.Id + "|" + w.Key);
+                if (window == null || window.Unidentified) continue;
+                if (st.Identity != (window.Account ?? provider.Usage.Identity)) continue;
                 st.Announced = st.Reset;
                 changed = true;
                 // Avoid delayed reset notifications after a long shutdown or lock.
@@ -162,15 +167,16 @@ namespace AIMeter
                 if (p.Usage == null || p.Usage.Source == "cache") continue;
                 foreach (var w in p.Usage.Windows)
                 {
-                    if (w.CachedAt.HasValue) continue;
+                    if (w.Unidentified || w.CachedAt.HasValue) continue;
+                    string account = w.Account ?? p.Usage.Identity;
                     string key = p.Id + "|" + w.Key;
                     State st;
                     states.TryGetValue(key, out st);
                     string seen = now.Date.AddHours(now.Hour).ToString(Stamp, CultureInfo.InvariantCulture);
                     if (st == null) { st = new State(); states[key] = st; changed = true; }
-                    if (st.Identity != p.Usage.Identity)
+                    if (st.Identity != account)
                     {
-                        st = new State { Identity = p.Usage.Identity };
+                        st = new State { Identity = account };
                         states[key] = st;
                         changed = true;
                     }
@@ -185,7 +191,7 @@ namespace AIMeter
                         if (st.Level >= 80 && w.Used < 50 && settings.NotifyReset && st.Announced != st.Reset)
                             result.Add(Tuple.Create(L.F("{0} · {1}: available again", p.Name, Ui.LabelOf(w)),
                                 L.F("The limit has reset: {0}% left.", Math.Round(w.Remaining))));
-                        st = new State { Seen = seen, Identity = p.Usage.Identity }; states[key] = st;
+                        st = new State { Seen = seen, Identity = account }; states[key] = st;
                     }
                     if (st.Reset == null) { st.Reset = reset; changed = true; }
                     if (st.Name != p.Name || st.Label != Ui.LabelOf(w)) { st.Name = p.Name; st.Label = Ui.LabelOf(w); changed = true; }
@@ -271,7 +277,7 @@ namespace AIMeter
         {
             if (p.Usage == null || p.Models != null) return null;
             // User budgets do not expire, so they never receive unused-credit tips.
-            var ws = p.Usage.Windows.Where(w => w.HasPercent && !w.Budget && w.ResetsAt.HasValue && w.ResetsAt.Value > now && w.Length.HasValue).ToList();
+            var ws = p.Usage.Windows.Where(w => !w.Unidentified && w.HasPercent && !w.Budget && w.ResetsAt.HasValue && w.ResetsAt.Value > now && w.Length.HasValue).ToList();
             if (ws.Count == 0) return null;
 
             if (settings.TipsWait && p.Usage.ExtraActive)

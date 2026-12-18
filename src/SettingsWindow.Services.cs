@@ -37,9 +37,17 @@ namespace AIMeter
             foreach (var def in Definitions.All)
             {
                 var d = def;
-                yield return new Service { Id = d.Id, Name = d.Name, Logo = Ui.Logo(d.Id, 28), On = S.ServiceOn(d), Set = v => S.Services[d.Id] = v };
+                yield return new Service { Id = d.Id, Name = d.Name, Logo = Ui.Logo(d.Id, 28), On = ServiceEnabled(d), Set = v => S.Services[d.Id] = v };
             }
             yield return new Service { Id = "local", Name = L.T("Local models"), Logo = Ui.Glyph(Ui.LocalGlyph, 22, "Text"), On = S.LocalEnabled, Set = v => S.LocalEnabled = v };
+        }
+
+        /// <summary>A definition's stored choice, or automatic detection. Kimi Code's machine-PATH detection counts too.</summary>
+        private bool ServiceEnabled(ServiceDefinition d)
+        {
+            bool on;
+            if (S.Services.TryGetValue(d.Id, out on)) return on;
+            return S.ServiceOn(d) || (d.Id == KimiCodeProvider.ServiceId && KimiCodeProvider.Detected());
         }
 
         /// <summary>Services that only list models (ServiceDefinition.CatalogueOnly), shown in their own section.</summary>
