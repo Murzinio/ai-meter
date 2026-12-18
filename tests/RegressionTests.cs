@@ -640,7 +640,10 @@ namespace AIMeter
         {
             private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
             private readonly Thread thread;
+            private readonly List<TcpClient> held = new List<TcpClient>();
             public readonly string Url;
+            /// <summary>Answers the first and third requests never (the client times out) and the second at once. A held
+            /// connection stays open without blocking the next accept, so the outcome does not depend on timing.</summary>
             public HoldServeHold()
             {
                 listener.Start();
@@ -649,7 +652,7 @@ namespace AIMeter
                 {
                     try
                     {
-                        using (var c = listener.AcceptTcpClient()) Thread.Sleep(4000);
+                        lock (held) held.Add(listener.AcceptTcpClient());
                         using (var c = listener.AcceptTcpClient())
                         using (var s = c.GetStream())
                         {
@@ -659,7 +662,7 @@ namespace AIMeter
                             var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
                             s.Write(head, 0, head.Length); s.Write(body, 0, body.Length);
                         }
-                        using (var c = listener.AcceptTcpClient()) Thread.Sleep(4000);
+                        lock (held) held.Add(listener.AcceptTcpClient());
                     }
                     catch (SocketException) { }
                     catch (IOException) { }
@@ -667,7 +670,12 @@ namespace AIMeter
                 });
                 thread.IsBackground = true; thread.Start();
             }
-            public void Dispose() { listener.Stop(); thread.Join(10000); }
+            public void Dispose()
+            {
+                listener.Stop();
+                thread.Join(10000);
+                lock (held) foreach (var c in held) c.Close();
+            }
         }
 
         private static void AlertIdentity()
