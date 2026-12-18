@@ -353,8 +353,8 @@ namespace AIMeter
         public Collector(Settings settings, Action readFinished)
         {
             probe = new Probe(settings) { ReadFinished = readFinished };
-            providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider(), new QwenProvider(), new BedrockProvider() };
-            foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d, OpenCodeGo.ReaderFor(d)));
+            providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider(), new QwenProvider(), new BedrockProvider(), new KimiCodeProvider() };
+            foreach (var d in Definitions.All) if (d.Id != KimiCodeProvider.ServiceId) providers.Add(new DefinedProvider(d, OpenCodeGo.ReaderFor(d)));
             providers.Add(new LocalProvider(settings));
         }
 

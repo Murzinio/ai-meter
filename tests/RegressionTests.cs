@@ -86,6 +86,7 @@ namespace AIMeter
             VibeTests.Register(Test);
             OpenCodeTests.Register(Test);
             OpenCodeGoTests.Register(Test);
+            KimiCodeTests.Register(Test);
             HardeningTests.Register(Test);
             GrokTests.Register(Test);
             ModalTests.Register(Test);

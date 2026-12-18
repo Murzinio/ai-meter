@@ -2,11 +2,18 @@
   "id": "moonshot",
   "name": "Kimi (Moonshot)",
   "monogram": "K",
-  "description": "Remaining balance of your Kimi API account (platform.kimi.ai).",
+  "description": "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.",
   "color": { "light": "#1F1F1F", "dark": "#E8E8E8" },
   "logo": { "image": "moonshot.png" },
-  "detect": { "env": ["MOONSHOT_API_KEY"] },
-  "auth": { "type": "key", "ids": ["moonshotai", "moonshot", "kimi", "moonshotai-cn"], "env": ["MOONSHOT_API_KEY"], "page": "https://platform.kimi.ai/console/api-keys" },
+  "detect": { "commands": ["kimi.exe", "kimi.cmd", "kimi"], "paths": ["~/.kimi-code"], "env": ["MOONSHOT_API_KEY"] },
+  "auth": {
+    "type": "key",
+    "ids": ["moonshotai", "moonshot", "kimi", "moonshotai-cn"],
+    "env": ["MOONSHOT_API_KEY"],
+    "page": "https://platform.kimi.ai/console/api-keys",
+    "label": "Kimi Code CLI sign-in",
+    "about": "Uses the Kimi Code CLI sign-in, which the CLI renews. When the card asks for it, sign in again in the Kimi Code CLI."
+  },
   "request": { "url": "https://api.moonshot.ai/v1/users/me/balance", "headers": { "Authorization": "Bearer {token}" }, "interval": 15 },
   "spend": { "balance": "data.available_balance", "currency": "USD" },
   "limits": [
@@ -17,10 +24,10 @@
       "values": [{ "path": "data.voucher_balance", "currency": "USD" }] }
   ],
   "i18n": {
-    "it": { "Remaining balance of your Kimi API account (platform.kimi.ai).": "Saldo residuo del tuo account API di Kimi (platform.kimi.ai).", "Including {0} in vouchers": "Di cui {0} in buoni" },
-    "es": { "Remaining balance of your Kimi API account (platform.kimi.ai).": "Saldo restante de tu cuenta API de Kimi (platform.kimi.ai).", "Including {0} in vouchers": "Incluye {0} en cupones" },
-    "fr": { "Remaining balance of your Kimi API account (platform.kimi.ai).": "Solde restant de votre compte API Kimi (platform.kimi.ai).", "Including {0} in vouchers": "Dont {0} en bons" },
-    "de": { "Remaining balance of your Kimi API account (platform.kimi.ai).": "Restguthaben deines Kimi-API-Kontos (platform.kimi.ai).", "Including {0} in vouchers": "Davon {0} in Gutscheinen" },
-    "pt": { "Remaining balance of your Kimi API account (platform.kimi.ai).": "Saldo restante da sua conta de API do Kimi (platform.kimi.ai).", "Including {0} in vouchers": "Inclui {0} em vouchers" }
+    "it": { "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.": "Saldo API Kimi e quote dell'abbonamento Kimi Code, lette con l'accesso a Kimi Code CLI.", "Including {0} in vouchers": "Di cui {0} in buoni" },
+    "es": { "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.": "Saldo de la API de Kimi y cuotas de la suscripción Kimi Code, leídas con el inicio de sesión de Kimi Code CLI.", "Including {0} in vouchers": "Incluye {0} en cupones" },
+    "fr": { "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.": "Solde de l'API Kimi et quotas de l'abonnement Kimi Code, lus avec la connexion à Kimi Code CLI.", "Including {0} in vouchers": "Dont {0} en bons" },
+    "de": { "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.": "Kimi-API-Guthaben und Kontingente des Kimi-Code-Abos, gelesen mit der Kimi-Code-CLI-Anmeldung.", "Including {0} in vouchers": "Davon {0} in Gutscheinen" },
+    "pt": { "Kimi API balance and Kimi Code subscription quotas, read with the Kimi Code CLI sign-in.": "Saldo da API Kimi e quotas da subscrição Kimi Code, lidas com o início de sessão no Kimi Code CLI.", "Including {0} in vouchers": "Inclui {0} em vouchers" }
   }
 }

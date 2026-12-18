@@ -8,7 +8,7 @@ Most services in AI Meter are described by a small JSON file instead of code. A 
 
 > **Treat raw files as sensitive.** AI Meter masks only the top-level fields named in `private` before saving these responses. Without that list it writes the response unchanged. Nested fields can still contain secrets or personal data. Check and sanitise samples before sharing them. See [Muse](../providers/muse.json) for an example.
 
-Claude, ChatGPT/Codex, GitHub Copilot, Antigravity, Grok and Modal have dedicated C# providers. Local models have their own module.
+Claude, ChatGPT/Codex, GitHub Copilot, Antigravity, Grok and Modal have dedicated C# providers; Kimi Code's CLI reader is attached to the Kimi (Moonshot) definition. Local models have their own module.
 
 > A definition can read local files and send what it reads to the address it names. Only install definitions you trust, as you would a script.
 
