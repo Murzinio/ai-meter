@@ -21,7 +21,6 @@ namespace AIMeter
     internal sealed class KimiCodeProvider : Provider
     {
         internal const string ServiceId = "moonshot";
-        private const string ServerArgs = "web --json --port 0";
         private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(12);
         private const int MaxBody = 1 << 20;
 
@@ -47,6 +46,38 @@ namespace AIMeter
             public bool Ipv6;
             public int Port;
             public bool Https;
+        }
+
+        /// <summary>
+        /// A loopback request whose destination is fixed to a loopback address family and a port from the ready line.
+        /// The request methods take no parameters and build their own URI, so no caller-supplied URL can reach them.
+        /// </summary>
+        private sealed class LoopbackRequest
+        {
+            private readonly bool ipv6;
+            private readonly int port;
+            private readonly bool https;
+
+            public LoopbackRequest(LoopbackServer server)
+            {
+                ipv6 = server.Ipv6;
+                port = server.Port;
+                https = server.Https;
+            }
+
+            public HttpWebRequest Usage()
+            {
+                string host = ipv6 ? IPAddress.IPv6Loopback.ToString() : IPAddress.Loopback.ToString();
+                return (HttpWebRequest)WebRequest.Create(new UriBuilder(https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp,
+                    host, port, "/api/v1/oauth/usage").Uri);
+            }
+
+            public HttpWebRequest Stop()
+            {
+                string host = ipv6 ? IPAddress.IPv6Loopback.ToString() : IPAddress.Loopback.ToString();
+                return (HttpWebRequest)WebRequest.Create(new UriBuilder(https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp,
+                    host, port, "/api/v1/shutdown").Uri);
+            }
         }
 
         /// <summary>A stand-in for the short-lived CLI server, for tests.</summary>
@@ -384,17 +415,22 @@ namespace AIMeter
         /// </summary>
         private static Process Start(string exe)
         {
-            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                "/d /s /c \"\"%AIMETER_KIMI_CLI%\" " + ServerArgs + "\"");
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.WorkingDirectory = Probe.Home;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/d /s /c \"\"%AIMETER_KIMI_CLI%\" web --json --port 0\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Probe.Home,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
             psi.EnvironmentVariables["AIMETER_KIMI_CLI"] = exe;
-            return Process.Start(psi);
+            var process = new Process { StartInfo = psi };
+            process.Start();
+            return process;
         }
 
         /// <summary>
@@ -472,7 +508,7 @@ namespace AIMeter
         private static bool ReadUsage(LoopbackServer server, string token, out string body)
         {
             body = null;
-            var req = (HttpWebRequest)WebRequest.Create(RequestUri(server, "/api/v1/oauth/usage"));
+            var req = new LoopbackRequest(server).Usage();
             req.Method = "GET";
             // Accept and User-Agent are restricted headers on .NET Framework: only their properties set them.
             req.Accept = "application/json";
@@ -500,7 +536,7 @@ namespace AIMeter
         {
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create(RequestUri(server, "/api/v1/shutdown"));
+                var req = new LoopbackRequest(server).Stop();
                 req.Method = "POST";
                 req.Accept = "application/json";
                 req.UserAgent = "ai-meter/" + Controller.Version;
@@ -513,12 +549,6 @@ namespace AIMeter
                 using (var resp = (HttpWebResponse)req.GetResponse()) { }
             }
             catch (Exception) { /* Shutdown is best effort: the caller kills the process next. */ }
-        }
-
-        private static Uri RequestUri(LoopbackServer server, string path)
-        {
-            string host = server.Ipv6 ? IPAddress.IPv6Loopback.ToString() : IPAddress.Loopback.ToString();
-            return new UriBuilder(server.Https ? Uri.UriSchemeHttps : Uri.UriSchemeHttp, host, server.Port, path).Uri;
         }
 
         /// <summary>A successful answer for diagnostics, with the ephemeral session token scrubbed out of it.</summary>
