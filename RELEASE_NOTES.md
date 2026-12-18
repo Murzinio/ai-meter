@@ -1,4 +1,4 @@
-## What changed since 0.14.1
+## What changed in 0.15.0
 
 Five new services, sessions on more cards, off-peak hours, video memory read from one graphics card at a time, and slow services that no longer hold up the others.
 
