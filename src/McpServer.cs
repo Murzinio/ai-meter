@@ -296,8 +296,38 @@ namespace AIMeter
             {
                 if (scope == Scope.Local || snap == null)
                 {
+                    bool cold = snap == null;
+                    DateTime started = DateTime.UtcNow;
                     double age = snap == null ? double.MaxValue : (DateTime.Now - snap.Taken).TotalSeconds;
                     if (refresh || age > maxAge) outcome = gate.Request(new string[0], false, snap, timeout);
+                    // On a cold start the first snapshot names the services: in the time left, wait for those asked for
+                    // that are still reading in the background.
+                    if (cold && scope == Scope.Usage && outcome != null && outcome.Snapshot != null && !outcome.TimedOut && !outcome.Paused)
+                    {
+                        var reading = pick(outcome.Snapshot).Where(p => p.Refreshing).Select(p => p.Id).ToList();
+                        var left = timeout - (DateTime.UtcNow - started);
+                        if (reading.Count > 0)
+                        {
+                            // With no time left, the services still reading have missed the deadline without a wait.
+                            var joined = left > TimeSpan.Zero ? gate.Request(reading, false, outcome.Snapshot, left) : null;
+                            if (joined == null || joined.TimedOut || joined.Paused)
+                            {
+                                // The first collection finished, so only the services still reading missed the deadline
+                                // or the pause: the others keep the readings it brought.
+                                if (joined != null) foreach (var skipped in joined.Skipped) outcome.Skipped[skipped.Key] = skipped.Value;
+                                foreach (var id in reading.Where(id => !outcome.Skipped.ContainsKey(id)))
+                                {
+                                    if (joined != null && joined.Paused) outcome.Skipped[id] = "paused";
+                                    else outcome.Pending.Add(id);
+                                }
+                            }
+                            else
+                            {
+                                joined.RequestedAt = outcome.RequestedAt;   // The other services count from the first collection.
+                                outcome = joined;
+                            }
+                        }
+                    }
                 }
                 else
                 {
@@ -392,7 +422,7 @@ namespace AIMeter
             string skipped;
             if (outcome.Skipped.TryGetValue(p.Id, out skipped)) return skipped;
             if (outcome.Paused) return "paused";
-            if (outcome.TimedOut) return "timed_out";
+            if (outcome.TimedOut || outcome.Pending.Contains(p.Id)) return "timed_out";
             DateTime since;
             if (!outcome.AskedAt.TryGetValue(p.Id, out since)) since = outcome.RequestedAt;
             var at = ReadAt(p, scope);
@@ -1157,7 +1187,11 @@ namespace AIMeter
                     if (m.PlacementKnown) d["on_disk_bytes_estimate"] = m.OnDisk;
                     if (m.Segments != null) Segments(d, m.Segments);
                     if (m.Context > 0) d["context_tokens"] = m.Context;
-                    if (m.Slots > 0) { d["busy_requests"] = m.Busy; d["slots"] = m.Slots; }
+                    if (m.Slots > 0)
+                    {
+                        d["slots"] = m.Slots;
+                        if (m.Busy.HasValue) d["busy_requests"] = m.Busy.Value;
+                    }
                     list.Add(d);
                 }
             return list;

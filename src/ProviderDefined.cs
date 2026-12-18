@@ -15,10 +15,29 @@ using System.Windows.Shell;
 
 namespace AIMeter
 {
+    internal enum SignInStatus { Unavailable, NoAccess, Failed, Ok }
+
+    /// <summary>What reading a service through another program's sign-in found, for a definition that can use one.</summary>
+    internal sealed class SignInReading
+    {
+        public SignInStatus Status;
+        public string Account;   // Tells the signed-in accounts apart in history; never saved with the answer.
+        public string Json;      // The usage answer, in the shape the definition's limits read.
+        public string Notice;    // Why a failed read gave no answer, in English: it is translated when shown.
+    }
+
     /// <summary>Collect usage according to a JSON service definition.</summary>
     internal sealed class DefinedProvider : Provider
     {
         private readonly ServiceDefinition D;
+        // Another program's sign-in, read through that program when no key is available; null for most definitions.
+        // The program can take seconds, so it runs off the collection thread (see BackgroundRead).
+        private readonly Func<SignInReading> signIn;
+        // One sign-in read: its reading, or null when the read failed (logged), and when it ended.
+        private sealed class SignInRun { public SignInReading Reading; public DateTime At; }
+        private readonly BackgroundRead<SignInRun> signInRead;
+        private bool signInAwaited;       // A sign-in read was started or joined and its answer has not been used yet.
+        private readonly object due = new object();   // Orders a refresh request against the start of a sign-in read.
         private Usage live;
         private object usageDoc;   // The last usage answer, for free-model limits the service reports in it.
         private string plan;
@@ -26,15 +45,33 @@ namespace AIMeter
         private string problem;   // Authentication notice shown when access is missing or expired.
         private string problemFix;   // What the notice's link opens: see ProviderState.Fix.
         private string credentialScope, spendScope;
+        private string signInProblem;   // Why the last sign-in read gave no answer; the last reading is kept, as cached.
+        private bool usingSignIn;
         private Catalogue catalogue;
         private DateTime freeNextFetch = DateTime.MinValue;
         private const double FreeModelsRetryMinutes = 15;
 
-        public DefinedProvider(ServiceDefinition d) { D = d; }
+        public DefinedProvider(ServiceDefinition d) : this(d, null) { }
+
+        /// <param name="signIn">Reads the usage through another program's sign-in when no key is available, or null.</param>
+        internal DefinedProvider(ServiceDefinition d, Func<SignInReading> signIn)
+        {
+            D = d;
+            this.signIn = signIn;
+            if (signIn != null) signInRead = new BackgroundRead<SignInRun>(d.Id);
+        }
 
         public override string Id { get { return D.Id; } }
         public override bool Enabled(Settings s) { return s.ServiceOn(D); }
-        public override void InvalidateNetwork() { fetchedAt = DateTime.MinValue; }
+
+        /// <summary>
+        /// A refresh asked for while a sign-in read runs joins that read, as ModalProvider's does: its answer arrives
+        /// after the request, and starting another would run the program twice.
+        /// </summary>
+        public override void InvalidateNetwork()
+        {
+            lock (due) { if (signInRead == null || !signInRead.Busy) fetchedAt = DateTime.MinValue; }
+        }
         public override void InvalidateCatalogue() { freeNextFetch = DateTime.MinValue; }
 
         public override ProviderState Collect(Probe p)
@@ -48,10 +85,23 @@ namespace AIMeter
             var req = Json.Obj(D.Raw, "request");
             double interval = Json.Num(req, "interval") ?? 5;
             if (p.SavingPower) interval *= 3;
+            if (signInRead != null) UseSignIn(req, interval);
             if (req != null && p.AllowNetwork && (DateTime.Now - fetchedAt).TotalMinutes >= interval && NetworkBackoff.Ready(D.Id))
             {
-                fetchedAt = DateTime.Now;
-                Fetch(req);
+                string token = Token();
+                if (token != null || signIn == null)
+                {
+                    fetchedAt = DateTime.Now;
+                    signInAwaited = false;
+                    Fetch(req, token, null);
+                }
+                else lock (due)
+                {
+                    // A read already running, such as the periodic one when a refresh is asked for, is the read asked for,
+                    // even one whose answer a key had made unwanted while it ran.
+                    if (signInRead.Busy) signInAwaited = true;
+                    if (signInAwaited || StartSignIn(p)) fetchedAt = DateTime.Now;
+                }
             }
             FetchFreeModels(p, req != null);
             st.Catalogue = WithRates(catalogue, DateTime.Now);
@@ -59,15 +109,62 @@ namespace AIMeter
             // Rows kept from an earlier answer end at their reset, whether or not another answer has arrived since.
             if (live != null && live.Idle) live.Windows.RemoveAll(w => !(w.ResetsAt > DateTime.Now));
             if (D.OffPeak != null) st.OffPeak = D.OffPeak.Evaluate(DateTime.UtcNow, TimeZoneInfo.Local);
-            if (live != null) st.Usage = Decorate((DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
+            if (live != null) st.Usage = Decorate(signInProblem != null || (DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             st.Hint = live != null && MoreHint != null ? L.T(MoreHint) : null;
+            if (signInRead != null) st.Refreshing = signInRead.Busy;
             if (problem != null && live == null)
             {
                 st.NeedsLogin = true;
                 st.Notice = L.T(problem);
                 st.Fix = problemFix;
             }
+            else if (signInProblem != null && live == null)
+                st.Notice = L.T(signInProblem);
+            else if (st.Refreshing && live == null)
+                st.Notice = L.T("Waiting for the first update");
             return st;
+        }
+
+        /// <summary>
+        /// Starts a sign-in read on the thread pool; false when one is already running. A read that throws, or answers
+        /// with usage but no account to keep apart from others, is logged and gives a run without a reading.
+        /// </summary>
+        private bool StartSignIn(Probe p)
+        {
+            string id = D.Id;
+            Func<SignInReading> read = signIn;
+            if (!signInRead.Start(p, () =>
+            {
+                SignInReading reading = null;
+                try
+                {
+                    reading = read();
+                    if (reading != null && reading.Status == SignInStatus.Ok && string.IsNullOrEmpty(reading.Account))
+                        throw new InvalidOperationException("A sign-in reading has usage but no account.");
+                }
+                catch (Exception ex)
+                {
+                    Program.LogError("read-" + id, ex);
+                    reading = null;
+                }
+                return new SignInRun { Reading = reading, At = DateTime.Now };
+            })) return false;
+            signInAwaited = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Uses the answer of a sign-in read once it has ended, on the collection thread like any other answer. A key
+        /// added while it ran wins: the answer is dropped and the key is read at once. So does an answer older than the
+        /// interval, such as one that ended while the card was off or the PC slept: it would be shown as current.
+        /// </summary>
+        private void UseSignIn(Dictionary<string, object> req, double interval)
+        {
+            if (!signInAwaited || signInRead.Busy) return;
+            signInAwaited = false;
+            var run = signInRead.Latest;
+            if (Token() != null || run == null || (DateTime.Now - run.At).TotalMinutes >= interval) { fetchedAt = DateTime.MinValue; return; }
+            Fetch(req, null, run.Reading ?? new SignInReading { Status = SignInStatus.Failed, Notice = "Could not read this service: see errors.log" });
         }
 
         // ================================================================ spending, budgets and models
@@ -382,14 +479,25 @@ namespace AIMeter
         }
 
         // ================================================================ requests
-        private void Fetch(Dictionary<string, object> req)
+        /// <summary>Reads the usage with the token, or takes it from a sign-in read's answer when signedIn is given.</summary>
+        private void Fetch(Dictionary<string, object> req, string token, SignInReading signedIn)
         {
-            string token = Token();
-            if (token == null)
+            signInProblem = null;
+            string localAnswer = signedIn != null ? signedIn.Json : null;
+            if (signedIn != null && signedIn.Status == SignInStatus.Failed)
+            {
+                // A temporary failure cannot turn an older key's or another account's reading into this sign-in's usage.
+                if (!usingSignIn || (signedIn.Account != null && credentialScope != SignInScope(signedIn))) live = null;
+                problem = null;
+                signInProblem = signedIn.Notice ?? "Could not read this service: see errors.log";
+                return;
+            }
+            if (token == null && localAnswer == null)
             {
                 problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
                 problemFix = null;
                 live = null;
+                usageDoc = null;
                 spend = null;
                 return;
             }
@@ -413,7 +521,7 @@ namespace AIMeter
                 spend = null;
                 return;
             }
-            string scope = SpendTracker.Scope(D.Id, token, "");
+            string scope = localAnswer != null ? SignInScope(signedIn) : SpendTracker.Scope(D.Id, token, "");
             if (scope != credentialScope)
             {
                 credentialScope = scope;
@@ -425,9 +533,10 @@ namespace AIMeter
                 moreBlocked.Clear();
                 moreHints.Clear();
             }
+            usingSignIn = localAnswer != null;
             try
             {
-                string text = Send(req, token);
+                string text = localAnswer ?? Send(req, token);
                 SaveRaw("-usage-raw.json", text);
                 var doc = Json.ParseAny(text);
                 // GraphQL APIs report failures, such as a missing permission, in a 200 answer: "error" is their path.
@@ -462,12 +571,18 @@ namespace AIMeter
                 NetworkBackoff.Note(D.Id, e);
                 if (Refused(e))
                 {
-                    problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "The API key was not accepted: check it in Settings" : "Sign-in expired: sign in again");
+                    problem = Json.Str(D.Auth, "refusedNotice") ?? Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "The API key was not accepted: check it in Settings" : "Sign-in expired: sign in again");
                     problemFix = null;
                     live = null;
+                    usageDoc = null;
                 }
             }
             catch (IOException) { }
+        }
+
+        private string SignInScope(SignInReading reading)
+        {
+            return SpendTracker.Scope(D.Id, "sign-in:" + reading.Account, "");
         }
 
         private readonly Dictionary<int, DateTime> moreBlocked = new Dictionary<int, DateTime>();

@@ -76,7 +76,7 @@ namespace AIMeter
             Settings.Current = Settings;
             bool firstRun = !Settings.FirstRunDone;
             L.Init(Settings.Language);
-            collector = new Collector(Settings);
+            collector = new Collector(Settings, () => wake.Set());
             historyStore = new HistoryStore(Path.Combine(Settings.Folder, "history.sqlite3"));
             historyCollector = new HistoryCollector(historyStore);
             Consumption = new ConsumptionMonitor(historyStore);

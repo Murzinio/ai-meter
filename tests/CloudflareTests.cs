@@ -275,7 +275,7 @@ namespace AIMeter
         private static Usage Fetch(DefinedProvider p)
         {
             var d = (ServiceDefinition)typeof(DefinedProvider).GetField("D", Private).GetValue(p);
-            typeof(DefinedProvider).GetMethod("Fetch", Private).Invoke(p, new object[] { Json.Obj(d.Raw, "request") });
+            typeof(DefinedProvider).GetMethod("Fetch", Private).Invoke(p, new object[] { Json.Obj(d.Raw, "request"), typeof(DefinedProvider).GetMethod("Token", Private).Invoke(p, null), null });
             return (Usage)typeof(DefinedProvider).GetField("live", Private).GetValue(p);
         }
 

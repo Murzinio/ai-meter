@@ -36,7 +36,7 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
 
 1. Publish the first version by hand and wait until it is live in the Store.
 2. In Partner Center, associate a Microsoft Entra ID tenant with the account (*Account settings → Tenants*), [register an application](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app) in that tenant, then add it under *Account settings → User management → Microsoft Entra applications* with the **Manager** role. Create a client secret for it.
-3. Repository **secrets** (*Settings → Secrets and variables → Actions → Secrets*), with the names Microsoft's guide uses:
+3. **Environment secrets** of the `microsoft-store` environment (*Settings → Environments → microsoft-store → Environment secrets*), with the names Microsoft's guide uses. Keep them out of the repository secrets: a repository secret can be read by any workflow that runs in the repository, while an environment secret reaches only the `store` job, and only after the environment's rules (step 5) pass:
 
    | Secret | Value |
    |---|---|
@@ -46,7 +46,11 @@ The workflow uses Microsoft's [Store Developer CLI](https://learn.microsoft.com/
    | `SELLER_ID` | Seller ID (also shown as Publisher ID) from Partner Center *Account settings → Developer settings / Identifiers* |
 
 4. Repository **variable** `STORE_PRODUCT_ID`: the Store ID of the app (12 characters, such as `9NXXXXXXXXXX`, under *Product management → Product identity*). The job runs only when this variable and `STORE_IDENTITY_NAME` are set.
-5. Optional: add required reviewers to the `microsoft-store` environment (*Settings → Environments*) to approve each submission by hand before it starts.
+5. Protect the `microsoft-store` environment (*Settings → Environments*); only the repository owner can change these rules. Submissions to the Store are the owner's alone ([MAINTAINERS.md](../MAINTAINERS.md)):
+   - **Deployment branches and tags:** selected tags only, with the pattern `v*`.
+   - **Required reviewers:** the owner only, who approves each submission by hand before it starts. Leave *Prevent self-review* off: the owner pushes the tag that starts the run.
+   - Leave *Allow administrators to bypass configured protection rules* on or off as preferred: the only administrator is the owner.
+   - Release tags can be created only by the owner: the *Protect release tags* ruleset restricts creations, updates and deletions of `v*` tags to the repository admin.
 
 The CLI recreates the submission from the last published one, so the listing, screenshots and *What's new* text stay as they were; edit them in Partner Center when they need to change. Microsoft supports this flow for free apps only, which AI Meter is.
 
@@ -60,12 +64,12 @@ The packaged app does not look for updates by itself. In **Settings → About**,
 
 Up to 0.13.1 the app made the query alone, once a day and in the background. On a Store install of 0.12.0 that query was seen to leave the update in the Store's download queue as *paused* (2026-11-28, `SearchForUpdatesWithPausedAdd` in the `Microsoft-Windows-Store/Operational` log); whether a paused item also holds back the Store's automatic update is not known. That is why the background query was removed.
 
-**Not verified on a Store install yet**, and it can be only there, because a sideloaded package gets no answer from the Store. Check with the first Store release that carries it, ideally through a [package flight](https://learn.microsoft.com/windows/apps/publish/package-flights) before the public release:
+**Verified on a Store install** (it can be only there, because a sideloaded package gets no answer from the Store) with the update from 0.14.0 to 0.14.1 on 2026-12-06. In the `Microsoft-Windows-Store/Operational` log, *Check for updates* found the update and queued it as paused (`addAsPaused = true`). *Update* resumed it, the update downloaded and installed with no error, and the new version started again by itself in the second the install ended.
 
-- *Check for updates* finds a pending update and leaves no paused item in Microsoft Store → Downloads;
-- *Update* installs it;
-- the app starts again by itself afterwards, without opening the panel;
-- with the app left running, the Store's automatic update still arrives.
+Still to check with a later release, ideally through a [package flight](https://learn.microsoft.com/windows/apps/publish/package-flights) before the public release:
+
+- after *Check for updates* without *Update*, whether the paused item stays in Microsoft Store → Downloads;
+- with the app left running, whether the Store's automatic update still arrives.
 
 ## Submission answers
 
@@ -75,7 +79,7 @@ Up to 0.13.1 the app made the query alone, once a day and in the background. On 
   > AI Meter is a desktop app (WPF on .NET Framework) packaged as MSIX. It needs full trust for the following, always as the signed-in user and without administrator rights:
   > - Read the local session and usage files that Claude Code, Codex, GitHub Copilot, Cursor and other AI tools already write on the PC, and place its compact indicator inside the Windows taskbar.
   > - Run the user's installed command-line tools: `codex` and `claude` to read their own usage limits; `wsl.exe` to list running WSL distributions (`wsl.exe -l --running`, which starts nothing) and to run `claude` or `agy` inside a WSL distribution that is already running, only to renew an expired sign-in; `cmd.exe` or `wsl.exe` to open a terminal with `claude auth login` or `agy` when the user clicks *Sign in*.
-  > - Use sign-ins the user already has: the OAuth access token of the Claude Code login (sent only to Anthropic's usage endpoint), the Cursor app's sign-in (sent only to Cursor), the Antigravity CLI sign-in (sent only to Google) and, when the user chooses *Sign in* for Copilot, a GitHub device-flow sign-in whose token is kept encrypted with Windows DPAPI. With the user's consent, API keys saved by OpenCode, Pi or Crush or exported in shell profiles, each sent only to its own service's usage endpoint. The Claude login and API keys are asked on the first-launch screen (API keys are off unless the user turns them on); every service can be turned off in Settings. Nothing is sent to AI Meter's authors.
+  > - Use sign-ins the user already has: the OAuth access token of the Claude Code login (sent only to Anthropic's usage endpoint), the Cursor app's sign-in (sent only to Cursor), the Antigravity CLI sign-in (sent only to Google) and, when the user chooses *Sign in* for Copilot, a GitHub device-flow sign-in whose token is kept encrypted with Windows DPAPI. With the user's consent, API keys saved by OpenCode, Pi or Crush or exported in shell profiles, each sent only to its own service. Enabled services can also request model lists. AI Meter uses public data from `models.dev` and `huggingface.co` for model information without sending either site a service key. The Claude login and API keys are asked on the first-launch screen (API keys are off unless the user turns them on); every service can be turned off in Settings. Nothing is sent to AI Meter's authors.
   > - When the user turns an app on in Settings → MCP → Connected apps, add an `ai-meter` entry to that app's MCP configuration (Claude Desktop, VS Code, Claude Code, Codex, Cursor, OpenCode, Pi or Antigravity CLI, on Windows or in WSL), keeping a backup of the previous file; *Disconnect* removes it. The entry starts a relay script that AI Meter writes to `%USERPROFILE%\.aimeter\mcp.ps1`, outside the package so that the other apps can read it; the script starts AI Meter through its execution alias when it is not running.
   >
   > It does not install drivers or services.
@@ -89,7 +93,7 @@ Tip: publish the first submission with **Visibility → Private audience** to in
 
 The package declares one language, `en-us`, so Partner Center asks for one listing, in English (policy 10.7 requires a listing for every language a package declares). The app still follows the Windows display language, or the one chosen in Settings → General, in English, Italian, Spanish, French, German and Portuguese: its strings are compiled into the executable and do not depend on the package's languages.
 
-**Description.** Policy 10.2.4 requires the dependency to be disclosed at the start. The listing below is the current one; the managed Pi's disclosure is not part of it yet ([below](#optional-download-managed-pi)).
+**Description.** Policy 10.2.4 requires the dependency to be disclosed at the start. The suggested listing below is for the build without managed Pi. Before enabling the download, add the [managed Pi disclosure](#optional-download-managed-pi).
 
 > AI Meter shows the usage of AI tools you already have: it needs at least one of Claude Code, Codex (ChatGPT), GitHub Copilot, Cursor, Antigravity CLI or a local model server such as Ollama or LM Studio, installed and signed in on this PC, or an API key of a supported service. It reads the data those tools save on your PC and is not affiliated with Anthropic, OpenAI, GitHub, Microsoft, Cursor or Google.
 >
@@ -99,22 +103,22 @@ The package declares one language, `en-us`, so Partner Center asks for one listi
 > • A local history of quota cycles, daily activity, models and tools.
 > • Claude, ChatGPT / Codex, GitHub Copilot, Google Antigravity, Cursor, OpenRouter, Vercel AI Gateway, DeepSeek, Kimi and more; a new service is a small definition file.
 > • Your AI apps can ask it, through MCP, how much room your limits have.
-> • Private: no telemetry and no account; the only network requests go to each service's own usage endpoint. Open source under Apache 2.0.
+> • No telemetry or AI Meter account. Enabled services can request usage and model lists. AI Meter can also look up public model details on models.dev and Hugging Face. Open source under Apache 2.0.
 > • Six languages: English, Italian, Spanish, French, German and Portuguese.
 
 ### Optional download: managed Pi
 
-From Settings › MCP › Delegation agent, the user can have the app download Pi ([ADR 0004](adr/0004-managed-pi-for-delegation.md), [docs/MCP.md](MCP.md#managed-pi)): one pinned release of a third-party open-source program (MIT) in two archives from `github.com`, each checked against a SHA-256 kept in AI Meter's sources: `pi-windows-x64.zip` (59 MB, about 131 MB unpacked) for Windows and `pi-linux-x64.tar.gz` (59 MB, about 125 MB unpacked) for the WSL distribution the app is set to, each with its own button ([ADR 0005](adr/0005-managed-pi-inside-wsl.md)). These are the only downloads there ever are: Pi itself runs with `PI_OFFLINE=1` and fetches nothing while it works. The copy on Windows would be unpacked to `%USERPROFILE%\.aimeter\managed\pi`, outside the package and outside `PATH`, because a packaged app's AppData is private to the package. The copy inside WSL is unpacked in the Linux home (`~/.aimeter/managed/pi`) by the distribution's own `tar`, which the app starts through `wsl.exe` only during an installation the user asked for, and only while the distribution already runs; the app never starts WSL. The user's keys reach each copy only for the services the user ticks.
+From Settings › MCP › Delegation agent, the user can have the app download Pi ([ADR 0004](adr/0004-managed-pi-for-delegation.md), [docs/MCP.md](MCP.md#managed-pi)): one pinned release of a third-party open-source program (MIT) in two archives from `github.com`, each checked against a SHA-256 kept in AI Meter's sources: `pi-windows-x64.zip` (59 MB, about 131 MB unpacked) for Windows and `pi-linux-x64.tar.gz` (59 MB, about 125 MB unpacked) for the WSL distribution the app is set to, each with its own button ([ADR 0005](adr/0005-managed-pi-inside-wsl.md)). These are the only downloads there ever are: Pi itself runs with `PI_OFFLINE=1` and fetches nothing while it works. The copy on Windows would be unpacked to `%USERPROFILE%\.aimeter\managed\pi`, outside the package and outside `PATH`, because a packaged app's AppData is private to the package. Installing Pi inside WSL requires a user request and an already running distribution. AI Meter uses `wsl.exe` to run `chmod 700` on the configuration folder before downloading the archive. After verifying it on Windows, AI Meter runs the distribution's `tar` through `wsl.exe` to unpack Pi under `~/.aimeter/managed/pi`. The user's keys reach each copy only for the services the user ticks.
 
 **The Store build does not offer it yet.** `OfferedInStoreBuild` in `src/ManagedPi.cs` is `false`: the build shows no download button and offers no managed copy, on Windows or inside WSL. The release workflow submits the package automatically from a stable tag, while the listing text is edited by hand in Partner Center, so the package must not reach certification ahead of its disclosure. To enable it:
 
-1. Update the listing description in Partner Center with the disclosure paragraph below, change the *Private* bullet to end "... usage endpoint and, only if you ask for it, the download of Pi.", and add certification notes saying where the button is (Settings › MCP › Delegation agent).
+1. Update the listing description in Partner Center with the disclosure paragraph below, mention the optional Pi download in the privacy bullet, and add certification notes saying where the button is (Settings › MCP › Delegation agent).
 2. Only in the release after that, set `OfferedInStoreBuild` to `true`.
 3. If certification refuses it, set `OfferedInStoreBuild` back to `false` and remove the disclosure paragraph from the description in the same submission. The GitHub builds are unchanged and the Store build keeps "use the agent you have".
 
 Disclosure paragraph, to add at the start of the description when the feature is enabled in the Store build (not part of the current listing):
 
-> Optional download: if you ask for it in Settings, AI Meter downloads Pi, a third-party open-source coding agent (MIT licence, about 59 MB for each of two builds, from GitHub), so that delegated tasks can run on Windows or inside WSL without installing an agent yourself. For the build inside WSL, AI Meter runs the distribution's own tar once to unpack it, while WSL is already running. Nothing is downloaded unless you press a download button, and you can remove each copy there.
+> Optional download: if you ask for it in Settings, AI Meter downloads Pi, a third-party open-source coding agent (MIT licence, about 59 MB for each of two builds, from GitHub), so that delegated tasks can run on Windows or inside WSL without installing an agent yourself. The WSL distribution must already be running. For that installation, AI Meter runs two commands through wsl.exe. It uses chmod 700 to make Pi's configuration folder private and tar to unpack the verified archive. Nothing is downloaded unless you press a download button, and you can remove each copy there.
 
 The clauses it is meant to satisfy are Store Policies 7.20: 10.2.2, 10.2.3, 10.2.4 and 10.1.5. That is this project's reading of the policy, not a certification result. Re-read those clauses before each submission.
 
@@ -140,7 +144,7 @@ Category **All other app types** (not a game, not a social or communication app)
 - Drugs, alcohol or tobacco: none.
 - Gambling, simulated gambling or real-money purchases: none.
 - Users can interact or exchange content (chat, posting, sharing): no. The app shows only the user's own data from their own tools.
-- Shares the user's location or personal information with third parties: no. Requests go only to each service's usage endpoint, with the user's own sign-in.
+- Shares the user's location or personal information with third parties: no. AI Meter requests usage and model lists from enabled services, sending credentials only to the service they belong to. It can also look up public model information on `models.dev` and `huggingface.co` without sending either site the user's credentials.
 - Unrestricted internet access through the app (a browser): no. Links open in the user's browser.
 - Digital purchases: none.
 
@@ -165,7 +169,7 @@ Without the `STORE_*` values the registered package has the placeholder identity
 - The package uses Windows' standard AppData write virtualisation; it declares no `unvirtualizedResources` (Partner Center refused that capability on the first submission, November 2026). A file AI Meter creates in `%APPDATA%` lands in the package's private copy, `%LOCALAPPDATA%\Packages\<family name>\LocalCache\Roaming`, which only AI Meter sees in place and which Windows removes on uninstall; a file that already existed is changed in place (a CI probe confirmed both, including `File.Copy` and `File.Replace` over an existing file). So:
   - Settings and diagnostic files are written to `%APPDATA%\AIMeter` as in the other builds and therefore land in the private copy, removed with the app. Files left there by another build are read and updated in place, and kept on uninstall. Settings → About → *Open data folder* opens the private copy when it exists (`Settings.ExplorerFolder`).
   - Claude Desktop and VS Code keep their MCP configuration in `%APPDATA%`. *Connect* edits the file when it exists; when it does not, the Store build creates nothing and tells the user how to have the app create it (Claude Desktop: Settings → Developer → Edit Config; VS Code: *MCP: Open User Configuration*), with the entry to paste by hand. The backup of the previous file lands in the private copy.
-- AI apps start AI Meter through the execution alias `%LOCALAPPDATA%\Microsoft\WindowsApps\AIMeter.exe` (`Program.LaunchCommand`), which survives Store updates. The relay script is `%USERPROFILE%\.aimeter\mcp.ps1`, since other apps cannot read a package's private folders. Disconnect AI apps in Settings → AI apps before uninstalling, or their `ai-meter` entries point at a missing alias.
+- AI apps start AI Meter through the execution alias `%LOCALAPPDATA%\Microsoft\WindowsApps\AIMeter.exe` (`Program.LaunchCommand`), which survives Store updates. The relay script is `%USERPROFILE%\.aimeter\mcp.ps1`, since other apps cannot read a package's private folders. Disconnect AI apps in Settings → MCP → Connected apps before uninstalling, or their `ai-meter` entries point at a missing alias.
 - The package declares only English as its language ([Store listing](#store-listing)); the interface languages are unchanged.
 - No GitHub update check: the Store updates the package, and in Settings → About a button asks the Store for an update and has it installed.
 - The managed Pi, once the Store build offers it and the user installs it, lives on Windows in `%USERPROFILE%\.aimeter\managed\pi` for the same reason as the relay script (the copy inside WSL is in the Linux home, outside the package): other programs cannot read a package's private folders. Removing the app does not remove it; the *Remove* button in Settings does, together with the keys copied into it.

@@ -243,7 +243,8 @@ namespace AIMeter
         /// <summary>Translate the limit label while preserving an optional model suffix.</summary>
         public static string LabelOf(UsageWindow w)
         {
-            return w.Suffix == null ? L.T(w.Label) : L.T(w.Label) + " · " + w.Suffix;
+            string label = L.T(w.DisplayLabel ?? w.Label);
+            return w.Suffix == null ? label : label + " · " + w.Suffix;
         }
 
         public static string PrettyModel(string m)
@@ -387,6 +388,7 @@ namespace AIMeter
         public static List<string> SegmentLines(LocalModel m)
         {
             var lines = new List<string>();
+            if (m.MonitoringNotice != null) lines.Add(m.MonitoringNotice);
             var s = m.Segments;
             if (s == null) return lines;
             var experts = new List<string>();

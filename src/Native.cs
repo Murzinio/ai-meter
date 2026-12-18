@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -141,6 +142,30 @@ namespace AIMeter
             }
             finally { CloseHandle(handle); }
         }
+
+        // --- job objects: a program and every process it starts, ended together -------------------
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+        [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+
+        /// <summary>
+        /// A new job holding the given process, so that EndJob ends it together with every process it starts after
+        /// this call; IntPtr.Zero when Windows refuses. The job does not end its processes when closed: a program
+        /// that finishes normally may leave behind a process it meant to keep, such as a background server.
+        /// </summary>
+        public static IntPtr JobFor(Process process)
+        {
+            IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) return IntPtr.Zero;
+            if (AssignProcessToJobObject(job, process.Handle)) return job;
+            CloseHandle(job);
+            return IntPtr.Zero;
+        }
+
+        /// <summary>Ends every process in the job.</summary>
+        public static void EndJob(IntPtr job) { TerminateJobObject(job, 1); }
+
+        public static void CloseJob(IntPtr job) { if (job != IntPtr.Zero) CloseHandle(job); }
 
         // --- listening TCP ports with their owning process (IPv4 and IPv6) -------------------
         [DllImport("iphlpapi.dll")] private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int af, int tableClass, uint reserved);

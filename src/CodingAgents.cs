@@ -143,6 +143,13 @@ namespace AIMeter
         private static double N0(object[] row, int i) { return row.Length > i ? (JPath.Num(row[i]) ?? 0) : 0; }
 
         // ================================================================ OpenCode (and Kilo, a fork of it)
+        /// <summary>
+        /// OpenCode and Kilo share this reader. Current OpenCode (live database, 2026-12-06) writes session_v2 and
+        /// session_message: model is {"id","providerID"}, the message kind is the type column, and a finished turn
+        /// appends an idle row. time_updated, time_busy and time_idle are Unix milliseconds. The token columns on
+        /// session_v2 are cumulative, so context is the latest assistant message. Kilo's published schema is still
+        /// session/message (no kilo.db on this PC, December 2026); a database without session_v2 keeps that query.
+        /// </summary>
         private static IEnumerable<Found> OpenCodeLike(Probe p, Place pl, string agent, string dir, string file)
         {
             string db = Path.Combine(pl.Home, dir, file);
@@ -153,31 +160,84 @@ namespace AIMeter
             if (!Recent(stamp)) return new Found[0];
             return (List<Found>)p.Cached("agent:" + agent + ":" + db, stamp, () =>
             {
-                var list = new List<Found>();
                 string path = Openable(db);
                 long cutoff = (long)(DateTime.UtcNow.AddMinutes(-RecentMinutes) - new DateTime(1970, 1, 1)).TotalMilliseconds;
-                var rows = Sqlite.Rows(path, "SELECT id, title, directory, model, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated > "
-                                             + cutoff.ToString(CultureInfo.InvariantCulture) + " ORDER BY time_updated DESC LIMIT 4", 4);
-                if (rows == null) return list;
-                foreach (var r in rows)
-                {
-                    var f = new Found { Agent = agent, Title = S0(r, 1), Cwd = S0(r, 2), Updated = Json.FromUnixMs(N0(r, 4)) ?? DateTime.MinValue };
-                    f.Model = JPath.Str(JPath.Get(Json.ParseAny(S0(r, 3) ?? ""), "id"));
-                    // Last message: actual model, tokens and whether the reply is still in progress.
-                    var msg = Sqlite.Rows(path, "SELECT data FROM message WHERE session_id = " + Sqlite.Quote(S0(r, 0)) + " ORDER BY time_created DESC LIMIT 1", 1);
-                    var data = msg != null && msg.Count > 0 ? Json.ParseAny(S0(msg[0], 0) ?? "") : null;
-                    if (JPath.Str(JPath.Get(data, "role")) == "assistant")
-                    {
-                        f.Model = JPath.Str(JPath.Get(data, "modelID")) ?? f.Model;
-                        f.Pending = JPath.Get(data, "time.completed") == null;
-                        f.Context = (int)((JPath.Num(JPath.Get(data, "tokens.input")) ?? 0) + (JPath.Num(JPath.Get(data, "tokens.cache.read")) ?? 0)
-                                        + (JPath.Num(JPath.Get(data, "tokens.cache.write")) ?? 0) + (JPath.Num(JPath.Get(data, "tokens.output")) ?? 0));
-                    }
-                    else if (JPath.Str(JPath.Get(data, "role")) == "user") f.Pending = true;
-                    list.Add(f);
-                }
-                return list;
+                var current = OpenCodeCurrent(path, agent, cutoff);
+                return current ?? OpenCodeLegacy(path, agent, cutoff);
             });
+        }
+
+        /// <summary>session_v2 rows, or null when that table is not there (older OpenCode, or Kilo).</summary>
+        private static List<Found> OpenCodeCurrent(string path, string agent, long cutoff)
+        {
+            var rows = Sqlite.Rows(path, "SELECT id, title, directory, model, time_updated, time_busy, time_idle FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated > "
+                                         + cutoff.ToString(CultureInfo.InvariantCulture) + " ORDER BY time_updated DESC LIMIT 4", 4);
+            if (rows == null) return null;
+            var list = new List<Found>();
+            foreach (var r in rows)
+            {
+                var f = new Found { Agent = agent, Title = S0(r, 1), Cwd = S0(r, 2), Updated = Json.FromUnixMs(N0(r, 4)) ?? DateTime.MinValue };
+                var model = Json.ParseAny(S0(r, 3) ?? "");
+                f.Model = JPath.Str(JPath.Get(model, "id"));
+                f.Provider = JPath.Str(JPath.Get(model, "providerID"));
+                string sessionModel = f.Model, sessionProvider = f.Provider;
+                string id = Sqlite.Quote(S0(r, 0));
+                // Idle (and compaction, system, …) rows sit after the reply and carry no tokens.
+                var assistant = Sqlite.Rows(path, "SELECT data FROM session_message WHERE session_id = " + id + " AND type = 'assistant' ORDER BY time_created DESC LIMIT 1", 1);
+                if (assistant != null && assistant.Count > 0) OpenCodeMessage(f, "assistant", Json.ParseAny(S0(assistant[0], 0) ?? ""));
+                var last = Sqlite.Rows(path, "SELECT type FROM session_message WHERE session_id = " + id + " AND type IN ('assistant','user') ORDER BY time_created DESC LIMIT 1", 1);
+                // A user row is the request now in progress: show the session's model, not the previous reply's.
+                if (last != null && last.Count > 0 && S0(last[0], 0) == "user")
+                {
+                    f.Pending = true;
+                    f.Model = sessionModel ?? f.Model;
+                    if (sessionProvider != null) f.Provider = sessionProvider;
+                }
+                // time_busy newer than time_idle is OpenCode's own "working" mark, including while the reply streams.
+                if (N0(r, 5) > N0(r, 6)) f.Pending = true;
+                list.Add(f);
+            }
+            return list;
+        }
+
+        /// <summary>The session/message tables OpenCode used before session_v2, which Kilo still documents.</summary>
+        private static List<Found> OpenCodeLegacy(string path, string agent, long cutoff)
+        {
+            var list = new List<Found>();
+            var rows = Sqlite.Rows(path, "SELECT id, title, directory, model, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated > "
+                                         + cutoff.ToString(CultureInfo.InvariantCulture) + " ORDER BY time_updated DESC LIMIT 4", 4);
+            if (rows == null) return list;
+            foreach (var r in rows)
+            {
+                var f = new Found { Agent = agent, Title = S0(r, 1), Cwd = S0(r, 2), Updated = Json.FromUnixMs(N0(r, 4)) ?? DateTime.MinValue };
+                var model = Json.ParseAny(S0(r, 3) ?? "");
+                f.Model = JPath.Str(JPath.Get(model, "id"));
+                f.Provider = JPath.Str(JPath.Get(model, "providerID"));
+                var msg = Sqlite.Rows(path, "SELECT data FROM message WHERE session_id = " + Sqlite.Quote(S0(r, 0)) + " ORDER BY time_created DESC LIMIT 1", 1);
+                if (msg != null && msg.Count > 0) OpenCodeMessage(f, null, Json.ParseAny(S0(msg[0], 0) ?? ""));
+                list.Add(f);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Apply one message. type is the session_message column; older rows carry role, modelID and providerID in data.
+        /// An assistant row without time.completed is a reply still streaming.
+        /// </summary>
+        private static void OpenCodeMessage(Found f, string type, object data)
+        {
+            string role = !string.IsNullOrEmpty(type) ? type : JPath.Str(JPath.Get(data, "role"));
+            string model = JPath.Str(JPath.Get(data, "model.id")) ?? JPath.Str(JPath.Get(data, "modelID"));
+            string provider = JPath.Str(JPath.Get(data, "model.providerID")) ?? JPath.Str(JPath.Get(data, "providerID"));
+            if (model != null) f.Model = model;
+            if (provider != null) f.Provider = provider;
+            if (role == "assistant")
+            {
+                f.Pending = JPath.Get(data, "time.completed") == null;
+                f.Context = (int)((JPath.Num(JPath.Get(data, "tokens.input")) ?? 0) + (JPath.Num(JPath.Get(data, "tokens.cache.read")) ?? 0)
+                                 + (JPath.Num(JPath.Get(data, "tokens.cache.write")) ?? 0) + (JPath.Num(JPath.Get(data, "tokens.output")) ?? 0));
+            }
+            else if (role == "user") f.Pending = true;
         }
 
         // ================================================================ Pi

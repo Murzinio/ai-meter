@@ -207,13 +207,16 @@ namespace AIMeter
     {
         private static List<ServiceDefinition> all;
         /// <summary>Ignore definitions whose ids belong to providers implemented in code.</summary>
-        private static readonly string[] Reserved = { "claude", "openai", "copilot", "antigravity", "grok", "modal", "local" };
+        private static readonly string[] Reserved = { "claude", "openai", "copilot", "antigravity", "grok", "modal", "qwen", "aws-bedrock", "local" };
 
         public static string UserFolder { get { return Path.Combine(Settings.Folder, "providers"); } }
 
         public static IList<ServiceDefinition> All { get { if (all == null) all = Load(); return all; } }
 
         public static ServiceDefinition Get(string id) { return All.FirstOrDefault(d => d.Id == id); }
+
+        /// <summary>Read the definitions again, after the user folder changed.</summary>
+        internal static void Reload() { all = null; }
 
         private static List<ServiceDefinition> Load()
         {

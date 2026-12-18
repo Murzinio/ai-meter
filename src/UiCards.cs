@@ -27,7 +27,7 @@ namespace AIMeter
         }
 
         /// <summary>Build a limit row with its label and reset, remaining value, and optional bar.</summary>
-        public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand)
+        public static FrameworkElement UsageRow(UsageWindow w, Usage u, string brand, bool showInlineReset = true)
         {
             var root = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
             var top = new DockPanel { LastChildFill = true };
@@ -48,7 +48,7 @@ namespace AIMeter
             lbl.SetResourceReference(TextElement_Foreground, "Text2");
             left.Inlines.Add(lbl);
             string reset = ResetText(w, u);
-            if (reset.Length > 0)
+            if (showInlineReset && reset.Length > 0)
             {
                 var r = new System.Windows.Documents.Run("  ·  " + reset);
                 r.SetResourceReference(TextElement_Foreground, "Text3");
@@ -59,7 +59,8 @@ namespace AIMeter
             root.Children.Add(top);
             if (w.NoBar || w.CachedAt.HasValue)
             {
-                root.ToolTip = LabelOf(w) + ": " + right + (w.Detail != null ? "\n" + w.Detail() : "")
+                root.ToolTip = LabelOf(w) + ": " + right + (!showInlineReset && reset.Length > 0 ? "\n" + reset : "")
+                    + (w.Detail != null ? "\n" + w.Detail() : "")
                     + (w.CachedAt.HasValue ? "\n" + L.F("Last updated {0}", w.CachedAt.Value.ToString("g", L.Culture)) : "");
                 return root;
             }
@@ -158,7 +159,11 @@ namespace AIMeter
             // Limits.
             var limits = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             if (p.Usage != null && p.Usage.Windows.Count > 0)
-                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(6)) limits.Children.Add(UsageRow(w, p.Usage, brand));
+            {
+                bool bedrock = p.Id == BedrockProvider.IdValue;
+                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(bedrock ? 7 : 6))
+                    limits.Children.Add(UsageRow(w, p.Usage, brand, showInlineReset: !bedrock));
+            }
             else if (!p.NeedsLogin && p.Catalogue == null)   // A service with only a model list has no limits to wait for.
                 limits.Children.Add(new TextBlock { Text = L.T("No limit data yet"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), Foreground = Theme.B("Text3") });
             stack.Children.Add(limits);
@@ -619,6 +624,7 @@ namespace AIMeter
                 top.Children.Add(r);
             }
             var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(1, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (!m.Busy.HasValue) dot.Visibility = Visibility.Hidden;
             dot.SetResourceReference(Border.BackgroundProperty, m.Busy > 0 ? "Success" : "Track");
             DockPanel.SetDock(dot, Dock.Left);
             top.Children.Add(dot);
@@ -655,7 +661,7 @@ namespace AIMeter
                 block.Children.Add(bar);
             }
             block.ToolTip = m.Name + "\n" + string.Join(" · ", LocalFacts(m)) + string.Concat(LocalPlacement(m).Concat(SegmentLines(m)).Select(line => "\n" + line))
-                + (m.Slots > 0 ? "\n" + L.F("Requests in progress: {0} of {1}", m.Busy, m.Slots) : "");
+                + (m.Slots > 0 && m.Busy.HasValue ? "\n" + L.F("Requests in progress: {0} of {1}", m.Busy.Value, m.Slots) : "");
             foreach (var s in m.Sessions.Take(4))
             {
                 var sr = SessionRow(s, "Info");

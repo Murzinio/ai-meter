@@ -1,7 +1,44 @@
 ## What changed since 0.14.1
 
+Five new services, sessions on more cards, off-peak hours, video memory read from one graphics card at a time, and slow services that no longer hold up the others.
+
+### New services
+- **Xiaomi MiMo**: the balance of a MiMo pay-as-you-go API account, with its bonus credit, today's and this month's spending, and this month's requests and tokens. By [@Murzinio](https://github.com/Murzinio) (#137).
+- **Muse Code**: the 5-hour and weekly quotas of a Muse Code subscription, Meta's coding agent, read with the sign-in `muse login` saves. While the 5-hour window is idle Meta sends no quotas at all, so the card keeps the last reading, labelled with its age, until each quota resets. By [@Murzinio](https://github.com/Murzinio) (#144).
+- **OpenCode Go**: the rolling 5-hour, weekly and monthly quotas of an OpenCode Go subscription, and when each resets. AI Meter reads them with a Go API key or, without one, through the sign-in of the OpenCode v2 CLI on Windows; the CLI runs in the background, so it never holds up the other cards. By [@Murzinio](https://github.com/Murzinio) (#163).
+- **Alibaba · Qwen Token Plan** (off by default): the 5-hour, weekly and monthly quotas of a Qwen Token Plan or Coding Plan, read by running the installed `bl` (bailian-cli) program with its own console sign-in. AI Meter makes no request to Alibaba itself. By [@Murzinio](https://github.com/Murzinio) (#154).
+- **Amazon Bedrock** (off by default): today's and this month's requests and input and output tokens, read through the installed AWS CLI from CloudWatch, with CloudTrail as a fallback when access is denied. You can opt in to a cost estimate for Amazon Ergo 1.0, or to the account's billed spend from Cost Explorer, which AWS charges $0.01 per query and AI Meter reads at most once a day. AI Meter never reads your AWS credentials. Permissions and coverage are in [docs/BEDROCK.md](docs/BEDROCK.md). By [@Murzinio](https://github.com/Murzinio) (#156).
+
+### Sessions on the right card
+- **Mistral Vibe sessions** active in the last 30 minutes appear on the Mistral Vibe card, on Windows and in WSL, with title, model, context in use and whether the agent is working. Conversation logs are not read. By [@Murzinio](https://github.com/Murzinio) (#142).
+- **Current OpenCode sessions.** OpenCode's newer database format returned no sessions; they are read again, and a session on a service with its own card, such as OpenRouter, appears on that card. Their tokens and costs are not yet in the history or today's spending. By [@Murzinio](https://github.com/Murzinio) (#153).
+
+### Off-peak hours
+- **DeepSeek and Z.ai** have cheaper hours. Their cards show those hours in local time, whether they apply now and when that changes, and the taskbar pill marks the service with a green dot while they do. **Off-peak hours** under *In the panel*, on each service's page in Settings, hides the section. By [@Murzinio](https://github.com/Murzinio) (#143).
+
+### Local models
+- **Video memory as Task Manager shows it.** The card's usage added up every process's video memory, which counts memory shared between processes several times: a 24 GB card with 4 GB in use read as 1 GB free. It now comes from the card's own counter. By [@Murzinio](https://github.com/Murzinio) (#141).
+- **One graphics card at a time.** On a PC with more than one, such as a laptop with an integrated and a discrete card, the video memory row mixed the cards' total, usage and models. It now shows the card the models are on, otherwise the one with the most memory, and every figure in the row belongs to that card (#140, #160).
+- **llama.cpp can sleep.** Reading `/slots` kept an idle `llama-server` awake, so it never released its model. **Settings → Services → Local models → llama.cpp monitoring** offers *Slots*, the default, which reads `/slots` only while a request is running, and *Passive checks*, which never does. On builds with idle sleep, activity needs b10519 or later started with `--metrics`; a note on the model says so when it is missing. By [@Murzinio](https://github.com/Murzinio) (#155).
+
+### Steadier refreshes
+- **A slow service no longer holds up the others.** Modal's reading runs its CLI, which can take up to 30 seconds; it now runs in the background, and the other cards refresh meanwhile. A program that runs out of time is ended together with everything it started. An MCP refresh waits for a reading in progress instead of returning the previous one as new (#159).
+
+### Modal
+- **Usage as Modal's dashboard counts it.** The card counted the gross metered cost, before the free storage and network egress allowances: on a real workspace $13.51, where Modal counts $6.91 of the $30 credits. It now counts usage after those allowances and before credits. By [@Murzinio](https://github.com/Murzinio) (#162).
+
+### Look
+- **Official logos for Grok, xAI and Modal**, which their owners publish to identify their services (#158).
+- **Readable in the dark theme.** Grok's bars, activity dots and pill were dark grey on dark surfaces; they are now light. A monogram's letter is now black or white, whichever contrasts more with its badge. By [@Murzinio](https://github.com/Murzinio) (#152).
+
+### History and MCP
+- **Counts apart from money.** A service definition can say what a number counts, such as requests or tokens. Such figures, and the weekly usage shares, are listed in the history under a new *Counts and shares* table, and MCP `get_spend` no longer reports a token count as credits spent (#137).
+
+### Privacy policy
+- **Every connection listed.** The privacy policy in the README now lists each connection AI Meter can make (sign-in, usage, model information, updates and optional downloads) and how to remove everything it set up. By [@Murzinio](https://github.com/Murzinio) (#161).
+
 ### Thanks
-- [@Murzinio](https://github.com/Murzinio) wrote the Xiaomi MiMo service (#137), the Muse Code service (#144), the Mistral Vibe sessions on the Mistral Vibe card (#142), the off-peak hours for DeepSeek and Z.ai (#143), and the video memory reading that matches Task Manager (#141).
+- [@Murzinio](https://github.com/Murzinio) wrote the Xiaomi MiMo service (#137), the Muse Code service (#144), the OpenCode Go service (#163), the Qwen Token Plan service (#154), the Amazon Bedrock service (#156), the Mistral Vibe sessions (#142), the off-peak hours (#143), the video memory reading that matches Task Manager (#141), the current OpenCode sessions (#153), the dark-theme contrast fix (#152), the llama.cpp idle-sleep support (#155), the Modal usage fix (#162) and the privacy documentation (#161), reported the mixed graphics cards (#140), and reviewed the background reads and the per-card video memory (#159, #160).
 
 ## What changed in 0.14.1
 

@@ -15,6 +15,7 @@ namespace AIMeter
         public const string ShortFiveHours = "5h", ShortWeek = "7d", ShortMonth = "month", ShortDay = "1d";
 
         public string Label;      // English translation key, resolved by Ui.LabelOf when displayed.
+        public string DisplayLabel; // Optional caption that preserves Label as the metric identity.
         public string Suffix;     // Untranslated suffix, such as a model name.
         public string Short;      // Window kind: ShortFiveHours, ShortWeek, ShortMonth, ShortDay, "m" for a secondary limit or "$".
         public double Used;       // Percentage used, from 0 to 100.
@@ -203,6 +204,8 @@ namespace AIMeter
         public Catalogue Catalogue;
         public string Notice;     // Connection status message, when needed.
         public string Hint;       // Note about a secondary read that is not running, while the main usage still shows.
+        /// <summary>A slow read of this service is running in the background (BackgroundRead): a refresh waits for it.</summary>
+        public bool Refreshing;
         public bool NeedsLogin;
         public bool CanSignIn;    // Whether the notice offers a sign-in action managed by AI Meter.
         /// <summary>
@@ -212,7 +215,8 @@ namespace AIMeter
         /// </summary>
         public string Fix;
         public List<LocalModel> Models;   // Loaded models, for local providers only.
-        public long GpuUsed, GpuTotal;    // GPU memory in bytes, for local providers only.
+        public long GpuUsed, GpuTotal;    // GPU memory in bytes of the card shown, for local providers only.
+        public long GpuModels;            // The models' part of GpuUsed, on that card alone.
         public long RamUsed, RamTotal;    // System memory of this PC in bytes, for local providers only.
         /// <summary>
         /// Memory of the WSL virtual machine: what it holds on Windows and, while the distribution runs, what is in
@@ -282,12 +286,16 @@ namespace AIMeter
         public long RamMapped;     // The part of Ram mapped from files, such as a model file its server maps; zero means none or unknown.
         public long Swapped;       // Memory of its process moved to swap; zero means none or unknown.
         public long GpuShared;     // System memory its process shares with the graphics card; zero means none or unknown.
+        /// <summary>The processes holding the model, to find the card it is on; null when unknown. Not shown.</summary>
+        internal List<uint> GpuHolders;
         public long FileSize;      // Size of the model file; zero means unknown.
         public int Context;        // Loaded context size in tokens; zero means unknown.
         public int ContextUsed;    // Tokens in the largest active request; zero means unknown.
-        public int Busy, Slots;    // Active requests and available slots; zero means unknown.
+        public int? Busy;          // Active requests; null when the server does not report activity.
+        public int Slots;          // Configured slot capacity; zero means unknown.
         public int Port;           // Port of the process that holds the model; zero means unknown.
         public string File;        // The model file as its server names it, when known.
+        public string MonitoringNotice;
         public string Build;       // The build string of a llama-server interface that is awake: it names the engine behind it.
         public string Makes;       // "image", "audio" or "video" when the server states that is what the model gives; null for text or unknown.
         /// <summary>
@@ -349,11 +357,13 @@ namespace AIMeter
                 }
                 if (p.Catalogue != null) foreach (var m in p.Catalogue.Models) sb.Append(m.Id).Append(m.Expires);
                 foreach (var s in p.Sessions) sb.Append(s.Kind).Append(s.Title).Append(s.Status).Append(s.Model).Append(s.Note);
-                if (p.Models != null) sb.Append(p.GpuUsed >> 28).Append(p.RamUsed >> 28).Append(p.WslUsed >> 28).Append(p.WslHeld >> 28).Append(p.WslSwapUsed >> 28);
+                if (p.Models != null) sb.Append(p.GpuUsed >> 28).Append(p.GpuTotal >> 28).Append(p.GpuModels >> 28).Append(p.RamUsed >> 28).Append(p.WslUsed >> 28).Append(p.WslHeld >> 28).Append(p.WslSwapUsed >> 28);
                 if (p.Models != null)
                     foreach (var m in p.Models)
                     {
-                        sb.Append(m.Key).Append(m.Vram >> 26).Append(m.Ram >> 26).Append(m.Swapped >> 26).Append(m.FileSize >> 26).Append(m.Makes).Append(m.Segments == null ? "" : m.Segments.Signature).Append(m.Context).Append(m.ContextUsed >> 10).Append(m.Busy);
+                        sb.Append(m.Key).Append(m.Vram >> 26).Append(m.Ram >> 26).Append(m.Swapped >> 26).Append(m.FileSize >> 26).Append(m.Makes).Append(m.Segments == null ? "" : m.Segments.Signature).Append(m.Context);
+                        sb.Append('|').Append(m.ContextUsed > 0 ? 1 + (m.ContextUsed >> 10) : 0);
+                        sb.Append('|').Append(m.Detail).Append('|').Append(m.MonitoringNotice).Append('|').Append(m.Slots).Append('|').Append(m.Busy);
                         foreach (var s in m.Sessions) sb.Append(s.Title).Append(s.Status);
                     }
             }
