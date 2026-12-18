@@ -126,7 +126,7 @@ namespace AIMeter
         {
             var keys = new[]
             {
-                "Sort services", "Search by name", "Name (A to Z)", "Name (Z to A)", "Usage (Most used)", "Usage (Least used)",
+                "Sort by:", "Search services", "{0} service found", "{0} services found", "Name (A to Z)", "Name (Z to A)", "Usage (Most used)", "Usage (Least used)",
                 "The order of the cards in the panel, the desktop widget and the taskbar pill.",
                 "Drag the services to set their order.",
             };

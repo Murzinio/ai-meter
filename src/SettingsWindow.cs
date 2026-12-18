@@ -106,6 +106,9 @@ namespace AIMeter
             Title = L.T("AI Meter Settings");
             if (titleText != null) titleText.Text = Title;
             BuildNav();
+            // A rebuild while the user types a search (a new reading changed a status) gives the new box the focus back.
+            bool searching = searchBox != null && searchBox.IsKeyboardFocusWithin;
+            int caret = searching ? searchBox.CaretIndex : 0;
             page.Children.Clear();
             statsText = null;
             searchBox = null;
@@ -117,6 +120,11 @@ namespace AIMeter
             else if (current == "general") BuildGeneral();
             else if (current == "about") BuildAbout();
             else BuildServices();
+            if (searching && searchBox != null)
+            {
+                var box = searchBox;
+                Dispatcher.BeginInvoke(new Action(() => { box.Focus(); box.CaretIndex = Math.Min(caret, box.Text.Length); }), System.Windows.Threading.DispatcherPriority.Input);
+            }
         }
 
         // ------------------------------------------------------------ section navigation
