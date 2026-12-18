@@ -282,7 +282,17 @@ namespace AIMeter
         /// tool behind a .cmd shim is cmd.exe running node.exe, and ending only cmd.exe would leave node.exe running.
         /// A process started in the instant between the program's start and its joining the job is not ended.
         /// </summary>
-        public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding)
+        public static string Run(string exe, string args, int timeoutMs, Encoding outputEncoding, bool requireSuccess = false)
+        {
+            var result = RunProcess(exe, args, timeoutMs, outputEncoding, captureError: false);
+            return !requireSuccess || result.Exit == 0 ? result.Out : null;
+        }
+
+        internal sealed class ProcessResult { public bool Started; public int Exit; public string Out, Err; }
+
+        /// <summary>Runs a program directly and captures its exit code and both output streams.</summary>
+        internal static ProcessResult RunProcess(string exe, string args, int timeoutMs, Encoding outputEncoding,
+            IDictionary<string, string> environment = null, bool captureError = true)
         {
             try
             {
@@ -292,6 +302,8 @@ namespace AIMeter
                     RedirectStandardOutput = true, RedirectStandardError = true,
                 };
                 if (outputEncoding != null) psi.StandardOutputEncoding = outputEncoding;
+                if (environment != null)
+                    foreach (var variable in environment) psi.EnvironmentVariables[variable.Key] = variable.Value;
                 var clock = Stopwatch.StartNew();
                 using (var p = Process.Start(psi))
                 {
@@ -300,19 +312,20 @@ namespace AIMeter
                     {
                         var outTask = p.StandardOutput.ReadToEndAsync();
                         var errTask = p.StandardError.ReadToEndAsync();
-                        bool finished = p.WaitForExit(timeoutMs)
+                        bool finished = p.WaitForExit(Math.Max(0, timeoutMs - (int)clock.ElapsedMilliseconds))
                             && Task.WaitAll(new Task[] { outTask, errTask }, Math.Max(0, timeoutMs - (int)clock.ElapsedMilliseconds));
-                        if (finished) return outTask.Result;
+                        if (finished) return new ProcessResult { Started = true, Exit = p.ExitCode, Out = outTask.Result,
+                            Err = captureError ? errTask.Result : null };
                         if (job != IntPtr.Zero) Native.EndJob(job);
                         else try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-                        return null;
+                        return new ProcessResult();
                     }
                     finally { Native.CloseJob(job); }
                 }
             }
-            catch (System.ComponentModel.Win32Exception) { return null; }
-            catch (InvalidOperationException) { return null; }
-            catch (AggregateException) { return null; }   // Reading the output failed.
+            catch (System.ComponentModel.Win32Exception) { return new ProcessResult(); }
+            catch (InvalidOperationException) { return new ProcessResult(); }
+            catch (AggregateException) { return new ProcessResult(); }   // Reading the output failed.
         }
     }
 
@@ -340,8 +353,8 @@ namespace AIMeter
         public Collector(Settings settings, Action readFinished)
         {
             probe = new Probe(settings) { ReadFinished = readFinished };
-            providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider() };
-            foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d));
+            providers = new List<Provider> { new ClaudeProvider(settings), new CodexProvider(settings), new CopilotProvider(settings), new AntigravityProvider(settings), new GrokProvider(), new ModalProvider(), new QwenProvider(), new BedrockProvider() };
+            foreach (var d in Definitions.All) providers.Add(new DefinedProvider(d, OpenCodeGo.ReaderFor(d)));
             providers.Add(new LocalProvider(settings));
         }
 

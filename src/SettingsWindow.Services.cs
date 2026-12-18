@@ -32,6 +32,8 @@ namespace AIMeter
             yield return new Service { Id = "antigravity", Name = "Google Antigravity", Logo = Ui.Logo("antigravity", 28), On = S.AntigravityEnabled, Set = v => S.AntigravityEnabled = v };
             yield return new Service { Id = "grok", Name = "Grok", Logo = Ui.Logo("grok", 28), On = S.GrokEnabled, Set = v => S.GrokEnabled = v };
             yield return new Service { Id = "modal", Name = "Modal", Logo = Ui.Logo("modal", 28), On = S.ModalEnabled, Set = v => S.ModalEnabled = v };
+            yield return new Service { Id = "qwen", Name = "Alibaba · Qwen Token Plan", Logo = Ui.Logo("qwen", 28), On = S.QwenEnabled, Set = v => S.QwenEnabled = v };
+            yield return new Service { Id = "aws-bedrock", Name = "Amazon Bedrock", Logo = Ui.Logo("aws-bedrock", 28), On = S.AwsBedrockEnabled, Set = v => S.AwsBedrockEnabled = v };
             foreach (var def in Definitions.All)
             {
                 var d = def;
@@ -260,7 +262,8 @@ namespace AIMeter
                 var def = Definitions.Get(s.Id);
                 var found = def != null && !ApiKeys.Has(def.Id) ? KeyFinder.Find(def) : null;
                 if (found != null) return L.F("Key found in {0}", found.Source);
-                if (def != null && def.UsesKey && !ApiKeys.Has(def.Id) && !def.Detected()) return L.T("Add an API key to read your usage");
+                if (def != null && def.UsesKey && !ApiKeys.Has(def.Id) && !def.Detected())
+                    return L.T(Json.Str(def.Auth, "keyHint") ?? "Add an API key to read your usage");
                 return s.Id == "local" ? L.T("Off") : Found(Detected(s.Id)).Trim();
             }
             var p = LastState(s.Id);
@@ -351,6 +354,10 @@ namespace AIMeter
                     return Found(GrokProvider.Detected()) + L.T("Weekly credits of your Grok subscription, as grok.com shows them, read with the Grok CLI sign-in.");
                 case "modal":
                     return Found(ModalProvider.Detected()) + L.T("Spending of your Modal workspace this month, read with the Modal CLI");
+                case "qwen":
+                    return Found(QwenProvider.Detected()) + L.T("5-hour, weekly and monthly quotas of your Alibaba Qwen Token Plan / Coding Plan, read with the bailian-cli");
+                case "aws-bedrock":
+                    return Found(BedrockProvider.Detected()) + L.T("Requests and tokens of your Amazon Bedrock usage this month, read with the AWS CLI");
                 case "local":
                     return L.T("Models loaded by Ollama, LM Studio, llama.cpp, llama-swap and vLLM, on Windows and in WSL: video memory, context and requests in progress");
             }
@@ -405,6 +412,58 @@ namespace AIMeter
                         L.T("Uses the Modal CLI token saved in ~/.modal.toml by 'modal setup'."), null));
                     rows.Add(BudgetRow("modal", monthOnly: true));
                     break;
+                case "qwen":
+                    rows.Add(Row(null, L.T("Bailian CLI sign-in"),
+                        L.T("Uses the console ticket of bailian-cli, created by 'bl auth login --oauth --console-site international'."), null));
+                    break;
+                case "aws-bedrock":
+                    rows.Add(Row(null, L.T("AWS CLI profile"),
+                        L.T("The profile the AWS CLI signs with. Leave empty to use the AWS default credential chain (~/.aws, SSO, environment). AI Meter never reads the credentials."),
+                        TextOption(S.AwsBedrockProfile, v => { S.AwsBedrockProfile = v; Changed(); C.RefreshNow(); })));
+                    rows.Add(Row(null, L.T("AWS region"),
+                        L.T("Regional request and token totals (UTC). CloudWatch API charges apply: six metrics per refresh, every 15 minutes."),
+                        TextOption(S.AwsBedrockRegion, v => { S.AwsBedrockRegion = v; Changed(); C.RefreshNow(); })));
+                    var estimateSource = Combo(new[]
+                    {
+                        Tuple.Create("trail", L.T("CloudTrail")),
+                        Tuple.Create("opencode", L.T("Local OpenCode history")),
+                    }, S.AwsBedrockEstimateFromOpenCode ? "opencode" : "trail",
+                    v =>
+                    {
+                        S.AwsBedrockEstimateFromOpenCode = v == "opencode";
+                        S.AwsBedrockEstimateFromCloudTrail = v == "trail";
+                        Changed(); C.RefreshNow();
+                    });
+                    Action updateEstimateSource = () =>
+                    {
+                        estimateSource.IsEnabled = !S.AwsBedrockSpendEnabled
+                            && (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail);
+                        estimateSource.Opacity = estimateSource.IsEnabled ? 1 : 0.55;
+                    };
+                    updateEstimateSource();
+                    rows.Add(Row(null, L.T("Cost source"),
+                        L.T("AWS Cost Explorer shows account-wide Bedrock spend. AWS charges $0.01 per query, at most once per 24 hours. Billing data can lag more than a day."),
+                        Combo(new[]
+                        {
+                            Tuple.Create("off", L.T("Off")),
+                            Tuple.Create("estimate", L.T("Token estimate")),
+                            Tuple.Create("billing", L.T("AWS Cost Explorer")),
+                        }, S.AwsBedrockSpendEnabled ? "billing"
+                            : (S.AwsBedrockEstimateFromOpenCode || S.AwsBedrockEstimateFromCloudTrail) ? "estimate" : "off",
+                        v =>
+                        {
+                            S.AwsBedrockSpendEnabled = v == "billing";
+                            if (v != "billing")
+                            {
+                                bool openCode = (string)((ComboBoxItem)estimateSource.SelectedItem).Tag == "opencode";
+                                S.AwsBedrockEstimateFromOpenCode = v == "estimate" && openCode;
+                                S.AwsBedrockEstimateFromCloudTrail = v == "estimate" && !openCode;
+                            }
+                            updateEstimateSource(); Changed(); C.RefreshNow();
+                        })));
+                    rows.Add(Row(null, L.T("Estimate from"),
+                        L.T("CloudTrail covers reported Ergo 1.0 input and output tokens across clients in the selected AWS region. Cache charges are excluded. OpenCode includes cache reads and writes for Ergo 1.0 calls in this PC's OpenCode history."), estimateSource));
+                    break;
                 case "local":
                     rows.Add(Row(null, L.T("Coding agent sessions"), L.T("OpenCode, Pi and other terminal agents: open sessions and the model each one uses, read from their local files"),
                         Toggle(S.LocalAgents, v => { S.LocalAgents = v; Changed(); })));
@@ -442,26 +501,23 @@ namespace AIMeter
         private void AddKeyRows(List<FrameworkElement> rows, ServiceDefinition d)
         {
             if (d == null) return;
-            if (!d.UsesKey)
-            {
-                // A definition that reads another program's sign-in can say so, as the built-in CLI services do.
-                string label = Json.Str(d.Auth, "label");
-                if (label != null) rows.Add(Row(null, L.T(label), L.T(Json.Str(d.Auth, "about") ?? ""), null));
-                return;
-            }
+            // A definition can describe a sign-in, even when it also accepts an API key.
+            string label = Json.Str(d.Auth, "label");
+            if (label != null) rows.Add(Row(null, L.T(label), L.T(Json.Str(d.Auth, "about") ?? ""), null));
+            if (!d.UsesKey) return;
             var found = ApiKeys.Has(d.Id) ? null : KeyFinder.Find(d);
             string text = ApiKeys.Has(d.Id) ? L.T("Saved")
                         : found != null ? L.F("Using the key found in {0}", found.Source)
-                        : L.T("Add an API key to read your usage");
+                        : L.T(Json.Str(d.Auth, "keyHint") ?? "Add an API key to read your usage");
             rows.Add(Row(null, L.T("API key"), text,
                 ApiKeys.Has(d.Id) ? Button(L.T("Remove"), () => { C.RemoveApiKey(d); Build(); }, false)
                                   : Button(found != null ? L.T("Use another key…") : L.T("Add key…"), () => C.EnterApiKey(d), found == null)));
             // Whether the service accepted what is saved, so that a key or value just entered is not taken on trust.
             // The page is rebuilt when the notice changes.
             var state = LastState(d.Id);
-            if (ApiKeys.Has(d.Id) || found != null)
+            if (ApiKeys.Has(d.Id) || found != null || label != null)
                 rows.Add(Row(null, L.T("Connection"),
-                    state != null && state.NeedsLogin && !string.IsNullOrEmpty(state.Notice) ? state.Notice
+                    state != null && !string.IsNullOrEmpty(state.Notice) ? state.Notice
                     : state != null && (state.Usage != null || state.Catalogue != null) ? L.T("Connected") : L.T("Waiting for the first update"), null));
             // Offer extra credentials only when needed or already saved.
             var keys = Json.Obj(d.Raw, "keys");
@@ -479,6 +535,23 @@ namespace AIMeter
                         saved ? Button(L.T("Remove"), () => { ApiKeys.Remove(d.Id + "." + slot); C.RefreshNow(); Build(); }, false)
                               : Button(L.T("Add key…"), () => C.EnterApiKey(d, slot), true)));
                 }
+        }
+
+        /// <summary>An editable text option (profile, region): saved on Enter or when the box loses focus.</summary>
+        private FrameworkElement TextOption(string value, Action<string> save)
+        {
+            var box = new TextBox { Width = 140, FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0), Text = value ?? "" };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBox.CaretBrushProperty, "Text");
+            var frame = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1, 1, 1, 2), Padding = new Thickness(10, 5, 10, 5), Child = box };
+            frame.SetResourceReference(Border.BackgroundProperty, "Control");
+            frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            box.GotKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            box.LostKeyboardFocus += (o, e) => frame.SetResourceReference(Border.BorderBrushProperty, "ControlStroke");
+            Action commit = () => { string v = box.Text.Trim(); if (v != (value ?? "")) { value = v; save(v); } };
+            box.LostFocus += (o, e) => commit();
+            box.KeyDown += (o, e) => { if (e.Key == Key.Enter) commit(); };
+            return frame;
         }
 
         /// <summary>Edit a credit service's budget amount and period; an empty amount disables it.</summary>
@@ -622,6 +695,8 @@ namespace AIMeter
                 case "antigravity": return AntigravityProvider.Detected();
                 case "grok": return GrokProvider.Detected();
                 case "modal": return ModalProvider.Detected();
+                case "qwen": return QwenProvider.Detected();
+                case "aws-bedrock": return BedrockProvider.Detected();
             }
             var d = Definitions.Get(id);
             return d != null && d.Detected();

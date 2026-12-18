@@ -35,7 +35,7 @@ Claude, ChatGPT/Codex, GitHub Copilot, Antigravity, Grok and Modal have dedicate
 
 | Field | Meaning |
 |---|---|
-| `id` | Lowercase letters, digits and `-`. `claude`, `openai`, `copilot`, `antigravity`, `grok`, `modal` and `local` are reserved. |
+| `id` | Lowercase letters, digits and `-`. `claude`, `openai`, `copilot`, `antigravity`, `grok`, `modal`, `aws-bedrock` and `local` are reserved. |
 | `name`, `description` | Shown in Settings and in the panel. Write them in English and translate them in `i18n`. |
 | `monogram` | Letter or two shown when there is no logo (default: first letter of `name`). Pick one no other service uses: `X` is Grok's. |
 | `color` | Brand color for light and dark theme, `#RRGGBB`. |
@@ -66,7 +66,7 @@ Claude, ChatGPT/Codex, GitHub Copilot, Antigravity, Grok and Modal have dedicate
 | `file` | A file. With `field` the file is JSON and the token is that field; `expires` is the path of its expiry. |
 | `sqlite` | A value read with `query` from the SQLite database at `path` (read only), for apps that keep their sign-in there. |
 
-All types also accept `env`: variables tried first. For a sign-in that is not a key, `label` and `about` add a line to the service's options in Settings saying where it comes from. With `type: "key"`, `ids` lists the names coding agents use for the service (OpenCode, Pi, Crush, or any agent whose definition in `agents/*.json` gives `keys`; default: the definition's `id`): if no key is saved in AI Meter, it uses the one those programs keep, or an `export` of an `env` variable in the shell profile, on Windows and in WSL while it is running. `jwt: true` checks the token's `exp` claim and treats an expired token as missing. `notice` replaces the message shown when the secret is missing.
+All types also accept `env`, the variables tried first. Use `label` and `about` to describe a sign-in in the service's options in Settings. With `type: "key"`, `ids` lists the names coding agents use for the service (OpenCode, Pi, Crush, or any agent whose definition in `agents/*.json` gives `keys`; default: the definition's `id`). If no key is saved in AI Meter, it uses the one those programs keep, or an `export` of an `env` variable in the shell profile, on Windows and in WSL while it is running. `jwt: true` checks the token's `exp` claim and treats an expired token as missing. `notice` replaces the message shown when the secret is missing. `refusedNotice` overrides that message for HTTP 401 and 403. `keyHint` supplies the Settings text when no API key is saved or discovered.
 
 For JSON definitions, users renew an expired sign-in in the app that issued it.
 
