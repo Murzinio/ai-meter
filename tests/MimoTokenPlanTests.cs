@@ -25,6 +25,12 @@ namespace AIMeter
             test("Each key reaches only its own host", SplitCredentials);
             test("A refused Token Plan request shows no rows and offers its slot", RefusedPlanKey);
             test("A Token Plan request without its cluster address is not sent", MissingBaseAddress);
+            test("A Token Plan key is never taken for the pay-as-you-go key", KeyTypes);
+            test("A refused pay-as-you-go key does not hide the Token Plan", RefusedMainKey);
+            test("Without a main key, an additional request on a key saved beside it is not sent", NoMainReadingForSavedSideKey);
+            test("A changed cluster address is asked at once, whatever an earlier refusal blocked", ChangedAddressAsksAgain);
+            test("The card's identity joins the pay-as-you-go key and the Token Plan key", IdentityFollowsBothKeys);
+            test("Cached rows of an additional request end at their reset", CachedRowsEndAtReset);
         }
 
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
@@ -248,6 +254,163 @@ namespace AIMeter
         }
 
         private static string Token(DefinedProvider p) { return (string)typeof(DefinedProvider).GetMethod("Token", Private).Invoke(p, null); }
+
+        private static void KeyTypes()
+        {
+            using (var server = new Recorder(PaygAnswer))
+            using (new WithoutDiscovery())
+            {
+                var p = Provider(server.Url);
+                ApiKeys.Save("mimo", TokenPlanKey("ams"));
+                try
+                {
+                    Assert(Token(p) == null, "A Token Plan key was taken for the pay-as-you-go key.");
+                    Fetch(p, null);
+                    lock (server.Requests) Assert(server.Requests.Count == 0, "A Token Plan key reached the pay-as-you-go endpoints.");
+                    ApiKeys.Save("mimo", PayAsYouGoKey);
+                    Assert(Token(p) == PayAsYouGoKey, "The pay-as-you-go key was not accepted.");
+                }
+                finally { ApiKeys.Remove("mimo"); }
+            }
+        }
+
+        private static void RefusedMainKey()
+        {
+            ClearOffers();
+            using (var payg = new Recorder("{\"error\":\"invalid_api_key\"}", r => 401))
+            using (var plan = new Recorder(Sample))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    var live = Live(p);
+                    Assert(live != null && live.Windows.Count == 3 && live.Windows[0].Label == "Plan credits",
+                        "A refused pay-as-you-go key hid the Token Plan.");
+                    Assert(Problem(p) == null, "The refusal of the pay-as-you-go key was shown as if the card had nothing.");
+                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The Token Plan was not read.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    ClearOffers();
+                }
+            }
+        }
+
+        /// <summary>A service whose additional request uses a key saved beside the main one, as OpenRouter's credits do.</summary>
+        private const string SideKeyDefinition =
+            "{\"id\":\"mimo-test-side\",\"name\":\"Side key\",\"auth\":{\"type\":\"key\"},\"request\":{\"url\":\"{0}/main\"}," +
+            "\"more\":[{\"key\":\"management\",\"request\":{\"url\":\"{0}/credits\"}}],\"limits\":[{\"label\":\"Main\",\"percent\":\"p\"}]," +
+            "\"keys\":{\"management\":{\"label\":\"Management key\"}}}";
+
+        private static void NoMainReadingForSavedSideKey()
+        {
+            using (var server = new Recorder("{\"p\":10}"))
+            using (new WithoutDiscovery())
+            {
+                var d = ServiceDefinition.FromJson(SideKeyDefinition.Replace("{0}", server.Url), "test");
+                ApiKeys.Save("mimo-test-side.management", "sk-or-v1-admin-0123456789abcdef");
+                try
+                {
+                    var p = new DefinedProvider(d);
+                    Fetch(p, null);
+                    lock (server.Requests) Assert(server.Requests.Count == 0, "Without a main key, a request went out with a key saved beside it.");
+                }
+                finally { ApiKeys.Remove("mimo-test-side.management"); }
+            }
+        }
+
+        private static void ChangedAddressAsksAgain()
+        {
+            ClearOffers();
+            using (var payg = new Recorder(PaygAnswer))
+            using (var first = new Recorder("{\"error\":\"invalid_api_key\"}", r => 401))
+            using (var second = new Recorder(Sample))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", first.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    lock (first.Requests) Assert(first.Requests.Count == 1, "The first address was not asked.");
+                    Fetch(p, Token(p));
+                    lock (first.Requests) Assert(first.Requests.Count == 1, "A refused additional request was asked again at once.");
+                    ApiKeys.Save("mimo.base", second.Url + "/v1");
+                    Fetch(p, Token(p));
+                    lock (second.Requests) Assert(second.Requests.Count == 1, "A changed address kept the refusal's backoff.");
+                    Assert(Live(p).Windows.Count == 8, "The Token Plan rows did not return from the new address.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void IdentityFollowsBothKeys()
+        {
+            using (var payg = new Recorder(PaygAnswer))
+            using (var plan = new Recorder(Sample))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                var p = Provider(payg.Url);
+                try
+                {
+                    Fetch(p, Token(p));
+                    string paygOnly = Live(p).Identity;
+                    ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                    ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                    Fetch(p, Token(p));
+                    string both = Live(p).Identity;
+                    ApiKeys.Save("mimo.plan", TokenPlanKey("sgp"));
+                    Fetch(p, Token(p));
+                    string other = Live(p).Identity;
+                    Assert(both == SpendTracker.Scope("mimo", PayAsYouGoKey, "") + "+" + SpendTracker.Scope("mimo", TokenPlanKey("ams"), ""),
+                        "The card's identity does not join the main key and the plan key.");
+                    Assert(both != paygOnly && both != other && other.Contains(SpendTracker.Scope("mimo", TokenPlanKey("sgp"), "")),
+                        "Another plan key kept the first account's identity.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                }
+            }
+        }
+
+        private static void CachedRowsEndAtReset()
+        {
+            var p = Provider("http://127.0.0.1:1");
+            var cache = (Dictionary<int, Usage>)typeof(DefinedProvider).GetField("moreCache", Private).GetValue(p);
+            var past = DateTime.Now.AddHours(-1);
+            var ahead = DateTime.Now.AddDays(3);
+            var cached = new Usage { Source = "live", At = DateTime.Now };
+            cached.Windows.Add(new UsageWindow { Label = "Plan credits", Short = UsageWindow.ShortMonth, Used = 50, ResetsAt = past });
+            cached.Windows.Add(new UsageWindow { Label = "Credits left", Short = "m", NoBar = true, ResetsAt = ahead });
+            cached.Windows.Add(new UsageWindow { Label = "Monthly credits", Short = "m", NoBar = true });
+            cache[0] = cached;
+            var liveField = typeof(DefinedProvider).GetField("live", Private);
+            var card = new Usage { Source = "live", At = DateTime.Now };
+            liveField.SetValue(p, card);
+            typeof(DefinedProvider).GetMethod("AppendExtra", Private).Invoke(p, new object[] { 0, false });
+            Assert(card.Windows.Count == 2 && card.Windows.All(w => w.Label != "Plan credits"),
+                "A cached row outlived its reset: " + card.Windows.Count);
+        }
 
         private static void NoMainKey()
         {

@@ -22,13 +22,13 @@ namespace AIMeter
 
         /// <summary>An optional slot saves an extra credential as &lt;id&gt;.&lt;slot&gt;; null selects the main key.</summary>
         public ApiKeyWindow(ServiceDefinition d, string slot)
-            : this(slot == null ? d.Id : d.Id + "." + slot, d.Name, slot == null ? null : Json.Obj(Json.Obj(d.Raw, "keys"), slot), slot, d.KeyPage) { }
+            : this(slot == null ? d.Id : d.Id + "." + slot, d.Name, slot == null ? null : Json.Obj(Json.Obj(d.Raw, "keys"), slot), slot, d.KeyPage, slot == null ? Json.Obj(d.Raw, "auth") : null) { }
 
         /// <summary>An extra key of a service implemented in code, described like a definition's "keys" entry.</summary>
         public ApiKeyWindow(string keyId, string serviceName, string label, string description, string keyPage)
-            : this(keyId, serviceName, new Dictionary<string, object> { { "label", label }, { "description", description }, { "page", keyPage } }, null, keyPage) { }
+            : this(keyId, serviceName, new Dictionary<string, object> { { "label", label }, { "description", description }, { "page", keyPage } }, null, keyPage, null) { }
 
-        private ApiKeyWindow(string keyId, string serviceName, Dictionary<string, object> extra, string slot, string mainKeyPage)
+        private ApiKeyWindow(string keyId, string serviceName, Dictionary<string, object> extra, string slot, string mainKeyPage, Dictionary<string, object> auth)
         {
             string keyPage = extra != null ? Json.Str(extra, "page") : mainKeyPage;
             Title = extra != null ? L.T(Json.Str(extra, "label") ?? slot) + " · " + serviceName : L.F("Connect {0}", serviceName);
@@ -49,6 +49,8 @@ namespace AIMeter
             root.Children.Add(h);
             // An extra value that is not a secret, such as an account ID, is typed in plain sight and described on its own.
             bool secret = !(extra != null && extra.ContainsKey("secret") && !Json.Bool(extra, "secret"));
+            // The "pattern" that a value must match: a slot's own, or the one the service's key must match.
+            var patterned = extra ?? (auth != null && Json.Str(auth, "pattern") != null ? auth : null);
             string description = extra != null && Json.Str(extra, "description") != null ? L.T(Json.Str(extra, "description")) : null;
             var info = Ui.Text(!secret ? description
                 : (description != null ? description + " " : "")
@@ -108,7 +110,7 @@ namespace AIMeter
             DockPanel.SetDock(cancel, Dock.Right);
             var save = new Button { Content = L.T("Save"), Margin = new Thickness(0, 0, 8, 0), IsEnabled = false, IsDefault = true };
             save.SetResourceReference(StyleProperty, "AccentButton");
-            Func<string> value = () => extra != null && Json.Str(extra, "pattern") != null ? ServiceDefinition.SlotText(extra, entered()) : entered().Trim();
+            Func<string> value = () => patterned != null && Json.Str(patterned, "pattern") != null ? ServiceDefinition.SlotText(patterned, entered()) : entered().Trim();
             save.Click += (o, e) => { ApiKeys.Save(keyId, value()); if (Saved != null) Saved(); Close(); };
             DockPanel.SetDock(save, Dock.Right);
             buttons.Children.Add(cancel);

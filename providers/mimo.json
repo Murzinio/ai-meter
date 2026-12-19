@@ -7,10 +7,11 @@
   "detect": { "paths": ["~/.local/share/mimocode"], "env": ["MIMO_API_KEY", "XIAOMI_API_KEY"] },
   "auth": {
     "type": "key",
+    "pattern": "^sk-\\S+$",
     "ids": ["xiaomi", "mimo"],
     "env": ["MIMO_API_KEY", "XIAOMI_API_KEY"],
     "page": "https://platform.xiaomimimo.com/#/console/api-keys",
-    "notice": "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.",
+    "notice": "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.",
     "refusedNotice": "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key."
   },
   "request": { "url": "https://api.xiaomimimo.com/v1/platform/balance", "headers": { "Authorization": "Bearer {token}" }, "interval": 15 },
@@ -72,7 +73,7 @@
     "it": {
       "requests": "richieste", "tokens": "token",
       "Balance and usage of your pay-as-you-go Xiaomi MiMo account, and the credits of your Token Plan.": "Saldo e utilizzo del tuo account Xiaomi MiMo a consumo, e crediti del tuo Token Plan.",
-      "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.": "Aggiungi una chiave API MiMo a consumo (sk-) o una chiave Token Plan (tp-), oppure installa la CLI MiMo Code, dove AI Meter le trova entrambe.",
+      "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.": "Aggiungi una chiave API MiMo a consumo (sk-). La chiave (tp-) del tuo Token Plan va nella chiave Token Plan qui sotto; con la CLI MiMo Code installata, AI Meter trova entrambe.",
       "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key.": "La chiave non è stata accettata: una chiave Token Plan (tp-) non funziona qui; usa la chiave sk- a consumo.",
       "Token Plan key": "Chiave Token Plan",
       "The tp- key of your Token Plan, which works only on the cluster that issued it. AI Meter reads it in the MiMo Code CLI; paste it here when you do not use the CLI.": "La chiave tp- del tuo Token Plan, che funziona solo sul cluster che l'ha emessa. AI Meter la legge nella CLI MiMo Code; incollala qui se non usi la CLI.",
@@ -91,7 +92,7 @@
     "es": {
       "requests": "solicitudes", "tokens": "tokens",
       "Balance and usage of your pay-as-you-go Xiaomi MiMo account, and the credits of your Token Plan.": "Saldo y uso de tu cuenta de Xiaomi MiMo de pago por uso, y los créditos de tu Token Plan.",
-      "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.": "Añade una clave de API de MiMo de pago por uso (sk-) o una clave de Token Plan (tp-), o instala la CLI de MiMo Code, donde AI Meter encuentra ambas.",
+      "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.": "Añade una clave API de MiMo de pago por uso (sk-). La clave (tp-) de tu Token Plan va en la clave Token Plan de abajo; con la CLI de MiMo Code instalada, AI Meter encuentra ambas.",
       "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key.": "La clave no se ha aceptado: una clave de Token Plan (tp-) no funciona aquí; usa la clave sk- de pago por uso.",
       "Token Plan key": "Clave de Token Plan",
       "The tp- key of your Token Plan, which works only on the cluster that issued it. AI Meter reads it in the MiMo Code CLI; paste it here when you do not use the CLI.": "La clave tp- de tu Token Plan, que solo funciona en el clúster que la emitió. AI Meter la lee en la CLI de MiMo Code; pégala aquí si no usas la CLI.",
@@ -110,7 +111,7 @@
     "fr": {
       "requests": "requêtes", "tokens": "jetons",
       "Balance and usage of your pay-as-you-go Xiaomi MiMo account, and the credits of your Token Plan.": "Solde et utilisation de votre compte Xiaomi MiMo à l'usage, et les crédits de votre Token Plan.",
-      "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.": "Ajoutez une clé API MiMo à l'usage (sk-) ou une clé Token Plan (tp-), ou installez la CLI MiMo Code, où AI Meter les trouve toutes les deux.",
+      "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.": "Ajoutez une clé API MiMo à l'usage (sk-). La clé (tp-) de votre Token Plan va dans la clé Token Plan ci-dessous ; avec la CLI MiMo Code installée, AI Meter trouve les deux.",
       "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key.": "La clé a été refusée : une clé Token Plan (tp-) ne fonctionne pas ici ; utilisez la clé sk- à l'usage.",
       "Token Plan key": "Clé Token Plan",
       "The tp- key of your Token Plan, which works only on the cluster that issued it. AI Meter reads it in the MiMo Code CLI; paste it here when you do not use the CLI.": "La clé tp- de votre Token Plan, qui ne fonctionne que sur le cluster qui l'a émise. AI Meter la lit dans la CLI MiMo Code ; collez-la ici si vous n'utilisez pas la CLI.",
@@ -129,7 +130,7 @@
     "de": {
       "requests": "Anfragen", "tokens": "Token",
       "Balance and usage of your pay-as-you-go Xiaomi MiMo account, and the credits of your Token Plan.": "Guthaben und Nutzung deines nutzungsbasierten Xiaomi-MiMo-Kontos und die Credits deines Token Plans.",
-      "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.": "Füge einen nutzungsbasierten MiMo-API-Schlüssel (sk-) oder einen Token-Plan-Schlüssel (tp-) hinzu, oder installiere die MiMo-Code-CLI, in der AI Meter beide findet.",
+      "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.": "Füge einen nutzungsbasierten MiMo-API-Schlüssel (sk-) hinzu. Der tp--Schlüssel deines Token Plans gehört unten in den Token-Plan-Schlüssel; mit installierter MiMo-Code-CLI findet AI Meter beide.",
       "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key.": "Der Schlüssel wurde nicht akzeptiert: ein Token-Plan-Schlüssel (tp-) funktioniert hier nicht; verwende den nutzungsbasierten sk--Schlüssel.",
       "Token Plan key": "Token-Plan-Schlüssel",
       "The tp- key of your Token Plan, which works only on the cluster that issued it. AI Meter reads it in the MiMo Code CLI; paste it here when you do not use the CLI.": "Der tp--Schlüssel deines Token Plans, der nur auf dem Cluster funktioniert, der ihn ausgestellt hat. AI Meter liest ihn in der MiMo-Code-CLI; füge ihn hier ein, wenn du die CLI nicht verwendest.",
@@ -148,7 +149,7 @@
     "pt": {
       "requests": "solicitações", "tokens": "tokens",
       "Balance and usage of your pay-as-you-go Xiaomi MiMo account, and the credits of your Token Plan.": "Saldo e uso da sua conta do Xiaomi MiMo de pagamento por uso, e os créditos do seu Token Plan.",
-      "Add a pay-as-you-go MiMo API key (sk-) or a Token Plan key (tp-), or install the MiMo Code CLI, where AI Meter finds both.": "Adicione uma chave de API do MiMo de pagamento por uso (sk-) ou uma chave do Token Plan (tp-), ou instale a CLI do MiMo Code, onde a AI Meter encontra ambas.",
+      "Add a pay-as-you-go MiMo API key (sk-). Your Token Plan's tp- key goes under Token Plan key below; with the MiMo Code CLI installed, AI Meter finds both.": "Adicione uma chave de API MiMo de pagamento por uso (sk-). A chave (tp-) do seu Token Plan vai na chave Token Plan abaixo; com a CLI do MiMo Code instalada, a AI Meter encontra ambas.",
       "The key was not accepted: a Token Plan key (tp-) does not work here; use the pay-as-you-go sk- key.": "A chave não foi aceita: uma chave do Token Plan (tp-) não funciona aqui; use a chave sk- de pagamento por uso.",
       "Token Plan key": "Chave do Token Plan",
       "The tp- key of your Token Plan, which works only on the cluster that issued it. AI Meter reads it in the MiMo Code CLI; paste it here when you do not use the CLI.": "A chave tp- do seu Token Plan, que só funciona no cluster que a emitiu. A AI Meter a lê na CLI do MiMo Code; cole-a aqui se não usar a CLI.",

@@ -48,7 +48,7 @@ namespace AIMeter
         private static void Balance()
         {
             var with = Map(Bonus("0.72"));
-            Assert(with.Windows.Single().Amount == 2.72 && with.Windows.Single().AmountUnit == "USD", "The balance was not read as money.");
+            Assert(Math.Abs(with.Windows.Single().Amount.Value - 2.72) < 1e-9 && with.Windows.Single().AmountUnit == "USD", "The balance was not read as money.");
             Assert(with.CreditsNote != null && with.CreditsNote().Contains("0.72"), "The bonus credit is not named.");
             Assert(Map(Bonus("0.00")).CreditsNote == null, "A bonus of nothing is still named.");
         }
@@ -56,11 +56,11 @@ namespace AIMeter
         private static void Consumption()
         {
             var month = Map(Records, 0).Windows;
-            Assert(month.Count == 3 && month[0].Amount == 1.75 && month[0].AmountUnit == "USD", "The month's usage was not added up.");
+            Assert(month.Count == 3 && Math.Abs(month[0].Amount.Value - 1.75) < 1e-9 && month[0].AmountUnit == "USD", "The month's usage was not added up.");
             Assert(month[1].Amount == 13 && month[1].AmountUnit == "count:requests", "The requests are not a count.");
             Assert(month[2].Amount == 12000 && month[2].AmountUnit == "count:tokens", "The tokens are not a count.");
             Assert(month.All(w => !w.ResetsAt.HasValue), "Usage reads as if it renewed.");
-            Assert(Map(Records, 1).Windows.Single().Amount == 1.75, "Today's usage was not added up.");
+            Assert(Math.Abs(Map(Records, 1).Windows.Single().Amount.Value - 1.75) < 1e-9, "Today's usage was not added up.");
             Assert(Map("{\"data\":[]}", 0).Windows.All(w => w.Amount == 0), "An empty month is not zero.");
         }
 

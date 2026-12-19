@@ -272,14 +272,15 @@ namespace AIMeter
             string type = D.AuthType;
             string token = null;
             if (type == "none") return "";
-            foreach (var v in ServiceDefinition.Strings(a, "env")) { token = ServiceDefinition.Env(v); if (!string.IsNullOrEmpty(token)) return token.Trim(); }
+            // "pattern" in the key's own description admits only the keys that match it, wherever a key comes from.
+            foreach (var v in ServiceDefinition.Strings(a, "env")) { token = AcceptKey(type == "key" ? a : null, ServiceDefinition.Env(v)); if (token != null) return token; }
             if (type == "key")
             {
                 // Prefer the saved key, then credentials discovered in another app for this service.
-                token = ApiKeys.Get(D.Id);
+                token = AcceptKey(a, ApiKeys.Get(D.Id));
                 if (token != null) return token;
                 var found = KeyFinder.Find(D);
-                return found == null ? null : found.Key;
+                return AcceptKey(a, found == null ? null : found.Key);
             }
             if (type == "env") return null;
             if (type == "file")
@@ -350,8 +351,16 @@ namespace AIMeter
         /// <summary>The credential the requests send when it is saved or named in the environment; null when a found one is in use.</summary>
         private static string SentCredential(ServiceDefinition d, Dictionary<string, object> spec, string slot)
         {
-            foreach (var v in ServiceDefinition.Strings(spec, "env")) { string k = ServiceDefinition.Env(v); if (!string.IsNullOrEmpty(k)) return k; }
-            return slot == null ? ApiKeys.Get(d.Id) : ApiKeys.Get(d.Id + "." + slot);
+            foreach (var v in ServiceDefinition.Strings(spec, "env")) { string k = AcceptKey(spec, ServiceDefinition.Env(v)); if (k != null) return k; }
+            return AcceptKey(spec, slot == null ? ApiKeys.Get(d.Id) : ApiKeys.Get(d.Id + "." + slot));
+        }
+
+        /// <summary>A key trimmed, and reduced to the "pattern" of its description when it has one: null when empty or not matching.</summary>
+        private static string AcceptKey(Dictionary<string, object> spec, string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            key = key.Trim();
+            return spec != null && Json.Str(spec, "pattern") != null ? ServiceDefinition.SlotText(spec, key) : key;
         }
 
         /// <summary>
@@ -480,7 +489,10 @@ namespace AIMeter
         /// filters. Dates are UTC, as yyyy-MM-dd: {date:utc} is today, {date:utc-week} this week's Monday and
         /// {date:utc-month} the first of this month, the periods SpendTracker uses for service-reported spending.
         /// </summary>
-        private string Fill(string template, string token)
+        private string Fill(string template, string token) { return Fill(template, token, null); }
+
+        /// <summary>Fill with the values of the extra slots resolved once for the request, so that it sends what was checked.</summary>
+        private string Fill(string template, string token, Dictionary<string, string> slots)
         {
             if (template == null) return null;
             return Regex.Replace(template, @"\{([a-zA-Z][^{}]*)\}", m =>
@@ -493,7 +505,7 @@ namespace AIMeter
                 if (src == "token") v = token;
                 else if (src.StartsWith("jwt.")) v = JPath.Str(JPath.Get(JwtClaims(token), src.Substring(4)));
                 else if (src.StartsWith("env:")) v = ServiceDefinition.Env(src.Substring(4));
-                else if (src.StartsWith("key:")) v = SlotValue(src.Substring(4));
+                else if (src.StartsWith("key:")) v = slots != null && slots.ContainsKey(src.Substring(4)) ? slots[src.Substring(4)] : SlotValue(src.Substring(4));
                 else if (src == "date:utc") v = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 else if (src == "date:utc-week" || src == "date:utc-month")
                     v = SpendTracker.Start(src == "date:utc-week" ? "week" : "month", DateTime.Now, true).ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -534,19 +546,8 @@ namespace AIMeter
             {
                 // Additional requests with a credential of their own still run without a main reading: a Token Plan
                 // beside an absent pay-as-you-go account then shows alone, without the notice.
-                usageDoc = null;
-                spend = null;
-                live = new Usage { Source = "live", At = DateTime.Now };
-                FetchMore(null);
-                if (live.Windows.Count == 0)
-                {
-                    live = null;
-                    problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
-                    problemFix = null;
-                    return;
-                }
-                live.Identity = moreOwnScope;
-                problem = null;
+                ReadOwnAccounts();
+                if (live == null) problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
                 problemFix = null;
                 return;
             }
@@ -614,6 +615,7 @@ namespace AIMeter
                     SpendTracker.Record(spendScope, spend.Total, spend.Balance);
                 }
                 if (live != null) FetchMore(token);
+                if (live != null && ownIdentity != null) live.Identity = credentialScope + "+" + ownIdentity;
             }
             catch (WebException e)
             {
@@ -624,6 +626,8 @@ namespace AIMeter
                     problemFix = null;
                     live = null;
                     usageDoc = null;
+                    // A key the main request refused says nothing about the accounts read with their own keys.
+                    ReadOwnAccounts();
                 }
             }
             catch (IOException) { }
@@ -638,7 +642,24 @@ namespace AIMeter
         private readonly Dictionary<int, Usage> moreCache = new Dictionary<int, Usage>();
         private readonly Dictionary<int, string> moreCredentials = new Dictionary<int, string>();
         private readonly Dictionary<int, string> moreHints = new Dictionary<int, string>();
-        private string moreOwnScope;   // Credential of the own-credential additional read whose rows filled live without a main reading.
+        /// <summary>The scopes of the additional requests that have a credential of their own, by entry, and their join for the card's identity.</summary>
+        private readonly SortedDictionary<int, string> ownScopes = new SortedDictionary<int, string>();
+        private string ownIdentity;
+
+        /// <summary>
+        /// The additional requests that have a credential of their own, for a card whose main request gave no reading:
+        /// without a key, or with one refused. With rows from them the card shows those accounts alone and without the
+        /// notice; without any, the notice stands.
+        /// </summary>
+        private void ReadOwnAccounts()
+        {
+            live = new Usage { Source = "live", At = DateTime.Now };
+            FetchMore(null);
+            if (live.Windows.Count == 0) { live = null; return; }
+            live.Identity = ownIdentity;
+            problem = null;
+            problemFix = null;
+        }
 
         /// <summary>Extra credential slots to offer in Settings after authentication is rejected or a value is missing.</summary>
         public static readonly HashSet<string> NeedsExtraKey = new HashSet<string>();
@@ -690,16 +711,24 @@ namespace AIMeter
                         moreCache.Remove(i);
                         moreBlocked.Remove(i);
                         moreHints.Remove(i);
+                        ownScopes.Remove(i);
                         lock (NeedsExtraKey) NeedsExtraKey.Add(D.Id + "." + slot);
                         continue;
                     }
+                    ownScopes[i] = SpendTracker.Scope(D.Id, own, "");
                 }
                 else
                 {
+                    // Without a main reading, an entry on the main credential, or on a key saved beside it, shows nothing of its own.
+                    if (token == null) continue;
                     if (slot != null) own = ApiKeys.Get(D.Id + "." + slot);
-                    if (own == null && token == null) continue;   // Without a main reading, an entry on the main credential has nothing to send with.
                 }
-                string credential = SpendTracker.Scope(D.Id, own ?? token, string.Join(";", gateValues.ToArray()));
+                // The values the request names are resolved once, so that what was checked is what is sent, and a changed
+                // address counts as a changed credential: its cached rows and its refusal backoff start again.
+                var values = new Dictionary<string, string>();
+                var filled = new List<string>();
+                foreach (var named in RequestSlots(req)) { values[named] = SlotValue(named); filled.Add(named + "=" + (values[named] ?? "")); }
+                string credential = SpendTracker.Scope(D.Id, own ?? token, string.Join(";", gateValues.ToArray()) + "|" + string.Join(";", filled.ToArray()));
                 string previous;
                 if (!moreCredentials.TryGetValue(i, out previous) || previous != credential)
                 {
@@ -717,15 +746,15 @@ namespace AIMeter
                 }
                 // A request that names an extra value it cannot fill is not sent: Settings then offers that slot.
                 string missing = null;
-                foreach (var named in RequestSlots(req))
+                foreach (var named in values)
                 {
-                    bool absent = SlotValue(named) == null;
+                    bool absent = named.Value == null;
                     lock (NeedsExtraKey)
                     {
-                        if (absent) NeedsExtraKey.Add(D.Id + "." + named);
-                        else NeedsExtraKey.Remove(D.Id + "." + named);
+                        if (absent) NeedsExtraKey.Add(D.Id + "." + named.Key);
+                        else NeedsExtraKey.Remove(D.Id + "." + named.Key);
                     }
-                    if (absent && missing == null) missing = named;
+                    if (absent && missing == null) missing = named.Key;
                 }
                 if (missing != null)
                 {
@@ -736,7 +765,7 @@ namespace AIMeter
                 }
                 try
                 {
-                    string text = Send(req, own ?? token);
+                    string text = Send(req, own ?? token, values);
                     SaveRaw("-more" + i + "-raw.json", text);
                     var parsed = Json.ParseAny(text);
                     var extra = Map(parsed, spec);
@@ -744,7 +773,6 @@ namespace AIMeter
                     {
                         moreCache[i] = extra;
                         fresh = true;
-                        if (ownCredential) moreOwnScope = SpendTracker.Scope(D.Id, own, "");
                     }
                     // The answer has no rows right now: drop the stale ones instead of showing them as cached until
                     // they age out. An unparseable body (captive portal, CDN error page) is not an empty answer, so
@@ -767,6 +795,7 @@ namespace AIMeter
                 catch (IOException) { NoteUnreachable(i, req, false); }
                 AppendExtra(i, fresh);
             }
+            ownIdentity = ownScopes.Count == 0 ? null : string.Join("|", ownScopes.Select(kv => kv.Value).ToArray());
         }
 
         /// <summary>Remember why an additional read is not running, when the request names an "unreachableHint". Only a
@@ -797,7 +826,7 @@ namespace AIMeter
         {
             Usage cached;
             if (!moreCache.TryGetValue(index, out cached) || (DateTime.Now - cached.At).TotalDays > 10) return;
-            foreach (var w in cached.Windows)
+            foreach (var w in cached.Windows.Where(x => !(x.ResetsAt.HasValue && x.ResetsAt.Value <= DateTime.Now)))
                 live.Windows.Add(new UsageWindow
                 {
                     Label = w.Label, Suffix = w.Suffix, Short = w.Short, Used = w.Used, Spent = w.Spent,
@@ -981,10 +1010,12 @@ namespace AIMeter
         }
 
         /// <summary>Send the configured request and return its response body.</summary>
-        private string Send(Dictionary<string, object> req, string token)
+        private string Send(Dictionary<string, object> req, string token) { return Send(req, token, null); }
+
+        private string Send(Dictionary<string, object> req, string token, Dictionary<string, string> slots)
         {
             {
-                var r = (HttpWebRequest)WebRequest.Create(Fill(Json.Str(req, "url"), token));
+                var r = (HttpWebRequest)WebRequest.Create(Fill(Json.Str(req, "url"), token, slots));
                 r.Method = Json.Str(req, "method") ?? "GET";
                 r.Accept = "application/json";
                 r.UserAgent = "ai-meter/" + Controller.Version;
@@ -993,13 +1024,13 @@ namespace AIMeter
                 if (headers != null)
                     foreach (var h in headers)
                     {
-                        string value = Fill(Convert.ToString(h.Value, CultureInfo.InvariantCulture), token);
+                        string value = Fill(Convert.ToString(h.Value, CultureInfo.InvariantCulture), token, slots);
                         if (h.Key.Equals("Accept", StringComparison.OrdinalIgnoreCase)) r.Accept = value;
                         else if (h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) r.ContentType = value;
                         else if (h.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase)) r.UserAgent = value;
                         else r.Headers[h.Key] = value;
                     }
-                string body = Fill(Json.Str(req, "body"), token);
+                string body = Fill(Json.Str(req, "body"), token, slots);
                 if (body != null)
                 {
                     if (r.ContentType == null) r.ContentType = "application/json";
