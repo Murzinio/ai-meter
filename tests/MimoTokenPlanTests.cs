@@ -19,6 +19,8 @@ namespace AIMeter
             test("MiMo Token Plan's answer maps to credits with its window, reset and no money", PlanCredits);
             test("Each cluster's key finds only its own base URL, and a pay-as-you-go key is never used", ClusterKeys);
             test("The saved key and cluster address reach the endpoint, and credits stay out of the spend report", SavedKeyRequest);
+            test("The cluster address is one of the service's three, so a key is never sent elsewhere", ClusterAllowlist);
+            test("An address beside a found key goes only with that key, not with one saved in Settings", BesideFollowsKey);
         }
 
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
@@ -29,6 +31,9 @@ namespace AIMeter
             "\"quota\":{\"total_credits\":4100000000,\"used_credits\":0,\"remaining_credits\":4100000000},\"auto_renew\":true,\"claw_enabled\":false}";
 
         private static readonly string[] Clusters = { "ams", "sgp", "cn" };
+
+        /// <summary>The only addresses the definition accepts for the cluster, as its "pattern" says.</summary>
+        private const string Allowlist = "^https://token-plan-(?:ams|sgp|cn)[.]xiaomimimo[.]com/v1$";
 
         private static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
 
@@ -132,6 +137,47 @@ namespace AIMeter
             Assert(skFound.Key == PayAsYouGoKey && skFound.Alias == "xiaomi", "The pay-as-you-go key in the CLI's file was not found.");
         }
 
+        private static void ClusterAllowlist()
+        {
+            var d = Definition();
+            var spec = Json.Obj(Json.Obj(d.Raw, "keys"), "base");
+            foreach (var cluster in Clusters)
+                Assert(ServiceDefinition.SlotText(spec, ClusterBase(cluster)) == ClusterBase(cluster), "A cluster's own address was refused: " + cluster);
+            string[] outside = { "https://token-plan-ams.xiaomimimo.com.evil.example/v1", "https://evil.example/v1",
+                                 "http://token-plan-ams.xiaomimimo.com/v1", "https://token-plan-ams.xiaomimimo.com/v1/extra",
+                                 "https://token-plan-ams.xiaomimimo.com/v1/", "https://api.xiaomimimo.com/v1", "" };
+            foreach (var url in outside)
+                Assert(ServiceDefinition.SlotText(spec, url) == null, "An address outside the three clusters was accepted: " + url);
+
+            // The address a credentials file stores beside the key passes the same allowlist, so a tampered file cannot
+            // have the key sent elsewhere.
+            var tampered = KeyFinder.SearchAll(d, Home(@".local\share\mimocode\auth.json",
+                AuthJson("xiaomi-token-plan-ams", TokenPlanKey("ams"), "https://evil.example/v1")), true).First();
+            Assert(tampered.Key == TokenPlanKey("ams") && DefinedProvider.FoundBeside(d, spec, tampered) == null,
+                "A key was paired with an address outside the service's clusters.");
+            var own = KeyFinder.SearchAll(d, Home(@".local\share\mimocode\auth.json",
+                AuthJson("xiaomi-token-plan-sgp", TokenPlanKey("sgp"), ClusterBase("sgp"))), true).First();
+            Assert(DefinedProvider.FoundBeside(d, spec, own) == ClusterBase("sgp"), "A cluster's address was refused beside its key.");
+        }
+
+        private static void BesideFollowsKey()
+        {
+            var d = Definition();
+            var spec = Json.Obj(Json.Obj(d.Raw, "keys"), "base");
+            var found = KeyFinder.SearchAll(d, Home(@".local\share\mimocode\auth.json",
+                AuthJson("xiaomi-token-plan-ams", TokenPlanKey("ams"), ClusterBase("ams"))), true).First();
+            try
+            {
+                Assert(DefinedProvider.FoundBeside(d, spec, found) == ClusterBase("ams"), "The address was not read beside the key that is sent.");
+                // A key of another cluster saved in Settings: the address beside the found key belongs to another key.
+                ApiKeys.Save("mimo-token-plan", TokenPlanKey("sgp"));
+                Assert(DefinedProvider.FoundBeside(d, spec, found) == null, "The address beside a found key was taken for another key saved in Settings.");
+                ApiKeys.Save("mimo-token-plan", TokenPlanKey("ams"));
+                Assert(DefinedProvider.FoundBeside(d, spec, found) == ClusterBase("ams"), "The address was refused beside the very key that is saved.");
+            }
+            finally { ApiKeys.Remove("mimo-token-plan"); }
+        }
+
         private static void SavedKeyRequest()
         {
             using (var server = new Recorder(Sample))
@@ -140,7 +186,11 @@ namespace AIMeter
                 ApiKeys.Save("mimo-token-plan.base", server.Url + "/v1");
                 try
                 {
-                    var p = new DefinedProvider(Definition());
+                    // The loopback fixture is not one of the service's clusters: ClusterAllowlist checks the shipped
+                    // allowlist, which is left out of the copy that reaches the fixture.
+                    string repository = Environment.GetEnvironmentVariable("AIMETER_REPOSITORY") ?? Environment.CurrentDirectory;
+                    var p = new DefinedProvider(ServiceDefinition.FromJson(File.ReadAllText(Path.Combine(repository, @"providers\mimo-token-plan.json"), Encoding.UTF8)
+                        .Replace("\"pattern\": \"" + Allowlist + "\",", ""), "test"));
                     var d = (ServiceDefinition)typeof(DefinedProvider).GetField("D", Private).GetValue(p);
                     object token = typeof(DefinedProvider).GetMethod("Token", Private).Invoke(p, null);
                     typeof(DefinedProvider).GetMethod("Fetch", Private).Invoke(p, new object[] { Json.Obj(d.Raw, "request"), token, null });

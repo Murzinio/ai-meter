@@ -327,7 +327,22 @@ namespace AIMeter
                 string v = ServiceDefinition.SlotText(spec, ServiceDefinition.Env(name));
                 if (v != null) return v;
             }
-            return d.UsesKey ? ServiceDefinition.SlotText(spec, KeyFinder.Beside(KeyFinder.Find(d), Json.Str(spec, "beside"), env)) : null;
+            return d.UsesKey ? FoundBeside(d, spec, KeyFinder.Find(d)) : null;
+        }
+
+        /// <summary>
+        /// The slot's "beside" value in the entry where a coding agent keeps the service's key: only while that key is the
+        /// one the requests send. A value beside a key belongs to that key, so it is not taken for a key saved in Settings
+        /// or named in the environment that differs from it, as another account's value would then be sent with this key.
+        /// </summary>
+        internal static string FoundBeside(ServiceDefinition d, Dictionary<string, object> spec, KeyFinder.Found found)
+        {
+            if (found == null) return null;
+            string key = null;
+            foreach (var v in ServiceDefinition.Strings(d.Auth, "env")) { key = ServiceDefinition.Env(v); if (!string.IsNullOrEmpty(key)) break; }
+            if (string.IsNullOrEmpty(key)) key = ApiKeys.Get(d.Id);
+            if (key != null && !string.Equals(key.Trim(), found.Key, StringComparison.Ordinal)) return null;
+            return ServiceDefinition.SlotText(spec, KeyFinder.Beside(found, Json.Str(spec, "beside"), ServiceDefinition.Strings(spec, "env")));
         }
 
         /// <summary>The {key:slot} names in a request's URL, headers and body, in order and without repeats.</summary>
