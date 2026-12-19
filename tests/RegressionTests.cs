@@ -102,6 +102,7 @@ namespace AIMeter
             PillTests.Register(Test);
             OrderTests.Register(Test);
             OffPeakTests.Register(Test);
+            DefinitionTranslationTests.Register(Test);
             CodexTests.Register(Test);
             RegisterMuse();
             Console.WriteLine("PASS: " + passed + " regression tests; isolated files and registry keys, loopback HTTP only.");

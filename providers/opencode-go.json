@@ -25,5 +25,62 @@
     { "label": "5-hour quota", "short": "5h", "percent": "usage.rolling.percent", "resets": "usage.rolling.resetsAt" },
     { "label": "Weekly quota", "short": "7d", "percent": "usage.weekly.percent", "resets": "usage.weekly.resetsAt" },
     { "label": "Monthly quota", "short": "month", "percent": "usage.monthly.percent", "resets": "usage.monthly.resetsAt" }
-  ]
+  ],
+  "i18n": {
+    "it": {
+      "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.": "Utilizzo su 5 ore mobili, settimanale e mensile del tuo abbonamento OpenCode Go.",
+      "OpenCode sign-in": "Accesso a OpenCode",
+      "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.": "Senza una chiave API, AI Meter usa la CLI OpenCode v2 su Windows per leggere le tue quote.",
+      "Optional if you signed in to OpenCode": "Facoltativa se hai effettuato l'accesso a OpenCode",
+      "Connect an active Go subscription in OpenCode or add its API key in Settings.": "Collega un abbonamento Go attivo in OpenCode o aggiungi la sua chiave API nelle Impostazioni.",
+      "OpenCode refused this API key. Check that the key belongs to an active Go subscription.": "OpenCode ha rifiutato questa chiave API. Verifica che appartenga a un abbonamento Go attivo.",
+      "5-hour quota": "Quota di 5 ore",
+      "Weekly quota": "Quota settimanale",
+      "Monthly quota": "Quota mensile"
+    },
+    "es": {
+      "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.": "Uso en 5 horas móviles, semanal y mensual de tu suscripción OpenCode Go.",
+      "OpenCode sign-in": "Inicio de sesión de OpenCode",
+      "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.": "Sin una clave API, AI Meter usa la CLI OpenCode v2 en Windows para leer tus cuotas.",
+      "Optional if you signed in to OpenCode": "Opcional si iniciaste sesión en OpenCode",
+      "Connect an active Go subscription in OpenCode or add its API key in Settings.": "Conecta una suscripción Go activa en OpenCode o añade su clave API en Configuración.",
+      "OpenCode refused this API key. Check that the key belongs to an active Go subscription.": "OpenCode rechazó esta clave API. Comprueba que pertenezca a una suscripción Go activa.",
+      "5-hour quota": "Cuota de 5 horas",
+      "Weekly quota": "Cuota semanal",
+      "Monthly quota": "Cuota mensual"
+    },
+    "fr": {
+      "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.": "Utilisation sur 5 heures glissantes, hebdomadaire et mensuelle de votre abonnement OpenCode Go.",
+      "OpenCode sign-in": "Connexion à OpenCode",
+      "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.": "Sans clé API, AI Meter utilise la CLI OpenCode v2 sous Windows pour lire vos quotas.",
+      "Optional if you signed in to OpenCode": "Facultative si vous êtes connecté à OpenCode",
+      "Connect an active Go subscription in OpenCode or add its API key in Settings.": "Connectez un abonnement Go actif dans OpenCode ou ajoutez sa clé API dans les Paramètres.",
+      "OpenCode refused this API key. Check that the key belongs to an active Go subscription.": "OpenCode a refusé cette clé API. Vérifiez qu'elle appartient à un abonnement Go actif.",
+      "5-hour quota": "Quota de 5 heures",
+      "Weekly quota": "Quota hebdomadaire",
+      "Monthly quota": "Quota mensuel"
+    },
+    "de": {
+      "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.": "Nutzung über gleitende 5 Stunden, pro Woche und pro Monat deines OpenCode-Go-Abos.",
+      "OpenCode sign-in": "OpenCode-Anmeldung",
+      "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.": "Ohne API-Schlüssel liest AI Meter deine Kontingente über die OpenCode-v2-CLI unter Windows.",
+      "Optional if you signed in to OpenCode": "Optional, wenn du bei OpenCode angemeldet bist",
+      "Connect an active Go subscription in OpenCode or add its API key in Settings.": "Verbinde ein aktives Go-Abo in OpenCode oder füge seinen API-Schlüssel in den Einstellungen hinzu.",
+      "OpenCode refused this API key. Check that the key belongs to an active Go subscription.": "OpenCode hat diesen API-Schlüssel abgelehnt. Prüfe, ob er zu einem aktiven Go-Abo gehört.",
+      "5-hour quota": "5-Stunden-Kontingent",
+      "Weekly quota": "Wochenkontingent",
+      "Monthly quota": "Monatskontingent"
+    },
+    "pt": {
+      "Rolling 5-hour, weekly and monthly usage of your OpenCode Go subscription.": "Utilização em 5 horas móveis, semanal e mensal da tua subscrição OpenCode Go.",
+      "OpenCode sign-in": "Início de sessão do OpenCode",
+      "When no API key is available, AI Meter uses the OpenCode v2 CLI on Windows to read your quotas.": "Sem uma chave de API, o AI Meter usa a CLI OpenCode v2 no Windows para ler as tuas quotas.",
+      "Optional if you signed in to OpenCode": "Opcional se iniciaste sessão no OpenCode",
+      "Connect an active Go subscription in OpenCode or add its API key in Settings.": "Liga uma subscrição Go ativa no OpenCode ou adiciona a respetiva chave de API nas Configurações.",
+      "OpenCode refused this API key. Check that the key belongs to an active Go subscription.": "O OpenCode recusou esta chave de API. Verifica se pertence a uma subscrição Go ativa.",
+      "5-hour quota": "Quota de 5 horas",
+      "Weekly quota": "Quota semanal",
+      "Monthly quota": "Quota mensal"
+    }
+  }
 }

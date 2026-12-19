@@ -95,7 +95,7 @@ Prefer a single executable? **AIMeter.zip** has `AIMeter.exe` (unsigned for now,
 | **Notification area icon** | Click: full panel (Acrylic, like Windows' own flyouts). Right click: menu. Never shows up in the taskbar. |
 | **Desktop widget** | Off by default. Always stays *below* your windows, like part of the wallpaper. Compact cards; click a card header to show its sessions. Drag it by its header. |
 | **Compact overlay** | A tiny always-on-top pill (off by default) with two micro buttons: collapse to a live ring icon, or close. Never steals focus, hides itself during full-screen games, videos and presentations, shows details on hover. |
-| **Settings** | Built like Windows 11 Settings: connected services, what to show, where, start with Windows, theme, refresh rate, live resource usage. |
+| **Settings** | Built like Windows 11 Settings: connected services, searchable and in the order you choose, what to show, where, start with Windows, theme, refresh rate, live resource usage. |
 | **MCP** | Claude Desktop, Claude Code, Codex, Antigravity CLI, Hermes, OpenCode, Pi, Cursor and VS Code can read your limits, running sessions, free models and today's spending through AI Meter's MCP server, which changes nothing except its own `leases.json` when coding agents lease capacity. Open Settings → MCP → Connected apps. For Hermes, copy and run its command under *Command line*. For other detected apps, use their switches. [Details](docs/MCP.md). |
 | **Delegation (preview)** | A plugin for Claude Code and Codex hands self-contained tasks to a coding agent you already have (Pi or OpenCode) on a free model that AI Meter finds has room. Read-only by default; changes go to a new Git worktree. With no agent of your own, you can optionally let AI Meter download Pi for this, inside WSL (with a Linux shell) or on Windows, or both (Settings → MCP → Delegation agent, which also shows what AI Meter found on your PC; not yet in the Microsoft Store build). [Details](plugins/ai-meter/README.md), [managed Pi](docs/MCP.md#managed-pi). |
 | **Usage history** | Local quota cycles, spending, session tokens, models and tools, daily totals and consumption signals. Optional feedback records whether the result was worth the consumption. Open from the notification-area menu or Settings → Usage history. |
@@ -350,7 +350,7 @@ Bug reports, translations, new services and code are welcome: see [CONTRIBUTING.
 
 Thank you to everyone who has made AI Meter better.
 
-- [@Murzinio](https://github.com/Murzinio): the Z.ai Coding Plan, xAI, Mistral Vibe, Grok, Modal, Xiaomi MiMo and Muse Code services, Grok CLI and Mistral Vibe sessions, off-peak hours for DeepSeek and Z.ai, the video memory reading, and the reports behind the Antigravity sign-in fix, the taskbar switch and the desktop widget fix.
+- [@Murzinio](https://github.com/Murzinio): the Z.ai Coding Plan, xAI, Mistral Vibe, Grok, Modal, Xiaomi MiMo, Muse Code, OpenCode Go, Qwen Token Plan, Amazon Bedrock and OrcaRouter services, Kimi Code support, the order of services, Grok CLI and Mistral Vibe sessions, off-peak hours for DeepSeek and Z.ai, the video memory reading, and the reports behind the Antigravity sign-in fix, the taskbar switch and the desktop widget fix.
 - [@Juris-S](https://github.com/Juris-S): the Gemini quotas for Antigravity.
 - [@lalibi](https://github.com/lalibi): the report behind the ChatGPT limits fix with T3 Code.
 

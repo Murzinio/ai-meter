@@ -1,3 +1,20 @@
+## What changed since 0.15.0
+
+Two new services, the order of services in your hands, and OpenCode Go in every language.
+
+### New services
+- **OrcaRouter**: the wallet balance, the spendable amount, the agent's monthly cap and the total usage of an OrcaRouter account, read with an `sk-orca-` API key. You can also choose a free-tier daily limit: AI Meter then reads the request count from an optional local counting proxy on 127.0.0.1, so the connection stays on this PC. The logo is OrcaRouter's own, bundled with its permission. By [@Murzinio](https://github.com/Murzinio) (#151).
+- **Kimi Code**: the Kimi (Moonshot) card now also shows the 5-hour, weekly and monthly quotas of a Kimi Code subscription, beside the API balance: one card and one switch for both. AI Meter reads them through the installed Kimi Code CLI, which uses its own sign-in; it never reads the CLI's credentials, and the CLI never outlives the reading, even if AI Meter closes. By [@Murzinio](https://github.com/Murzinio) (#167).
+
+### Settings
+- **Order of services.** Sort the services by name, by most or least used, or in your own order, dragged in Settings → Services. The panel, the desktop widget, the pill, the tooltips and Settings all follow it. A search box above the list finds a service as you type. By [@Murzinio](https://github.com/Murzinio) (#166).
+
+### Fixes
+- **OpenCode Go in every language.** Its description, sign-in texts and quota names were in English in Italian, Spanish, French, German and Portuguese.
+
+### Thanks
+- [@Murzinio](https://github.com/Murzinio) wrote the OrcaRouter service (#151), the order of services (#166) and Kimi Code support (#167).
+
 ## What changed in 0.15.0
 
 Five new services, sessions on more cards, off-peak hours, video memory read from one graphics card at a time, and slow services that no longer hold up the others.
