@@ -22,8 +22,7 @@ namespace AIMeter
         {
             handle = CreateJobObject(IntPtr.Zero, null);
             if (handle == IntPtr.Zero) return;
-            var info = new ExtendedLimits();
-            info.Basic.LimitFlags = LimitKillOnJobClose;
+            var info = new ExtendedLimits { LimitFlags = LimitKillOnJobClose };
             int size = Marshal.SizeOf(typeof(ExtendedLimits));
             IntPtr buffer = Marshal.AllocHGlobal(size);
             try
@@ -51,8 +50,13 @@ namespace AIMeter
             handle = IntPtr.Zero;
         }
 
+        /// <summary>
+        /// JOBOBJECT_EXTENDED_LIMIT_INFORMATION with its nested JOBOBJECT_BASIC_LIMIT_INFORMATION and IO_COUNTERS
+        /// written out field by field. Sequential layout pads them exactly as the nested structures would, on both
+        /// 32-bit and 64-bit Windows; a class rather than a struct because it is only ever marshalled, never compared.
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
-        private struct BasicLimits
+        private sealed class ExtendedLimits
         {
             public long PerProcessUserTimeLimit;
             public long PerJobUserTimeLimit;
@@ -63,21 +67,8 @@ namespace AIMeter
             public UIntPtr Affinity;
             public uint PriorityClass;
             public uint SchedulingClass;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct IoCounters
-        {
             public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
             public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
-        }
-
-        /// <summary>JOBOBJECT_EXTENDED_LIMIT_INFORMATION.</summary>
-        [StructLayout(LayoutKind.Sequential)]
-        private struct ExtendedLimits
-        {
-            public BasicLimits Basic;
-            public IoCounters Io;
             public UIntPtr ProcessMemoryLimit;
             public UIntPtr JobMemoryLimit;
             public UIntPtr PeakProcessMemoryUsed;

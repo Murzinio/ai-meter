@@ -488,7 +488,7 @@ namespace AIMeter
         {
             var psi = new ProcessStartInfo
             {
-                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                FileName = "cmd.exe",
                 Arguments = "/d /s /c \"\"%AIMETER_KIMI_CLI%\" web --json --port 0\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
