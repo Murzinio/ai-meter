@@ -193,7 +193,12 @@ namespace AIMeter
                         .Replace("\"pattern\": \"" + Allowlist + "\",", ""), "test"));
                     var d = (ServiceDefinition)typeof(DefinedProvider).GetField("D", Private).GetValue(p);
                     object token = typeof(DefinedProvider).GetMethod("Token", Private).Invoke(p, null);
-                    typeof(DefinedProvider).GetMethod("Fetch", Private).Invoke(p, new object[] { Json.Obj(d.Raw, "request"), token, null });
+                    // Fetch takes the request alone on older sources, and the token and sign-in reading on newer ones.
+var fetch = typeof(DefinedProvider).GetMethod("Fetch", Private);
+var fetchArgs = new object[fetch.GetParameters().Length];
+fetchArgs[0] = Json.Obj(d.Raw, "request");
+if (fetchArgs.Length > 1) fetchArgs[1] = token;
+fetch.Invoke(p, fetchArgs);
                     var live = (Usage)typeof(DefinedProvider).GetField("live", Private).GetValue(p);
                     Assert(live != null && live.Windows.Count == 3 && live.Windows[0].Label == "Plan credits" && Math.Abs(live.Windows[0].Used) < 1e-9,
                         "The endpoint's answer did not reach the card.");
