@@ -489,10 +489,7 @@ namespace AIMeter
         /// filters. Dates are UTC, as yyyy-MM-dd: {date:utc} is today, {date:utc-week} this week's Monday and
         /// {date:utc-month} the first of this month, the periods SpendTracker uses for service-reported spending.
         /// </summary>
-        private string Fill(string template, string token) { return Fill(template, token, null); }
-
-        /// <summary>Fill with the values of the extra slots resolved once for the request, so that it sends what was checked.</summary>
-        private string Fill(string template, string token, Dictionary<string, string> slots)
+        private string Fill(string template, string token)
         {
             if (template == null) return null;
             return Regex.Replace(template, @"\{([a-zA-Z][^{}]*)\}", m =>
@@ -505,7 +502,7 @@ namespace AIMeter
                 if (src == "token") v = token;
                 else if (src.StartsWith("jwt.")) v = JPath.Str(JPath.Get(JwtClaims(token), src.Substring(4)));
                 else if (src.StartsWith("env:")) v = ServiceDefinition.Env(src.Substring(4));
-                else if (src.StartsWith("key:")) v = slots != null && slots.ContainsKey(src.Substring(4)) ? slots[src.Substring(4)] : SlotValue(src.Substring(4));
+                else if (src.StartsWith("key:")) v = requestSlots != null && requestSlots.ContainsKey(src.Substring(4)) ? requestSlots[src.Substring(4)] : SlotValue(src.Substring(4));
                 else if (src == "date:utc") v = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 else if (src == "date:utc-week" || src == "date:utc-month")
                     v = SpendTracker.Start(src == "date:utc-week" ? "week" : "month", DateTime.Now, true).ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -645,6 +642,7 @@ namespace AIMeter
         /// <summary>The scopes of the additional requests that have a credential of their own, by entry, and their join for the card's identity.</summary>
         private readonly SortedDictionary<int, string> ownScopes = new SortedDictionary<int, string>();
         private string ownIdentity;
+        private Dictionary<string, string> requestSlots;   // The extra slots resolved once for the request being sent, so that it sends what was checked.
 
         /// <summary>
         /// The additional requests that have a credential of their own, for a card whose main request gave no reading:
@@ -1010,12 +1008,18 @@ namespace AIMeter
         }
 
         /// <summary>Send the configured request and return its response body.</summary>
-        private string Send(Dictionary<string, object> req, string token) { return Send(req, token, null); }
-
+        /// <summary>Send with the extra slots resolved once for the request, so that it sends what was checked.</summary>
         private string Send(Dictionary<string, object> req, string token, Dictionary<string, string> slots)
         {
+            requestSlots = slots;
+            try { return Send(req, token); }
+            finally { requestSlots = null; }
+        }
+
+        private string Send(Dictionary<string, object> req, string token)
+        {
             {
-                var r = (HttpWebRequest)WebRequest.Create(Fill(Json.Str(req, "url"), token, slots));
+                var r = (HttpWebRequest)WebRequest.Create(Fill(Json.Str(req, "url"), token));
                 r.Method = Json.Str(req, "method") ?? "GET";
                 r.Accept = "application/json";
                 r.UserAgent = "ai-meter/" + Controller.Version;
@@ -1024,13 +1028,13 @@ namespace AIMeter
                 if (headers != null)
                     foreach (var h in headers)
                     {
-                        string value = Fill(Convert.ToString(h.Value, CultureInfo.InvariantCulture), token, slots);
+                        string value = Fill(Convert.ToString(h.Value, CultureInfo.InvariantCulture), token);
                         if (h.Key.Equals("Accept", StringComparison.OrdinalIgnoreCase)) r.Accept = value;
                         else if (h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) r.ContentType = value;
                         else if (h.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase)) r.UserAgent = value;
                         else r.Headers[h.Key] = value;
                     }
-                string body = Fill(Json.Str(req, "body"), token, slots);
+                string body = Fill(Json.Str(req, "body"), token);
                 if (body != null)
                 {
                     if (r.ContentType == null) r.ContentType = "application/json";
