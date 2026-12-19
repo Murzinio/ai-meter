@@ -95,6 +95,7 @@ namespace AIMeter
             GrokTests.Register(Test);
             ModalTests.Register(Test);
             MimoTests.Register(Test);
+            MimoTokenPlanTests.Register(Test);
             QwenTests.Register(Test);
             BedrockTests.Register(Test);
             OrcaRouterTests.Register(Test);

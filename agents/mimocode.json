@@ -1,0 +1,10 @@
+{
+  "id": "mimocode",
+  "name": "MiMo Code",
+  "order": 50,
+  "programs": { "windows": ["mimo"], "wsl": ["mimo"] },
+  "folders": [".local/share/mimocode", ".config/mimocode"],
+  "keys": [
+    { "file": ".local/share/mimocode/auth.json", "path": "{id}.key" }
+  ]
+}
