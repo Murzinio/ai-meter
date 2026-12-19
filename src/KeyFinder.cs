@@ -59,6 +59,20 @@ namespace AIMeter
             return f;
         }
 
+        /// <summary>
+        /// The first key found under the given service aliases (a "keys" slot's "ids") and variable names, searched as
+        /// Find searches a main key, on Windows and in WSL while it is running. Null when key discovery is off.
+        /// </summary>
+        public static Found Find(ServiceDefinition d, IEnumerable<string> ids, IEnumerable<string> env)
+        {
+            if (d == null || !d.UsesKey || Settings.Current == null || !Settings.Current.FindKeys) return null;
+            var idList = ids.ToList();
+            var envList = env != null ? env.ToList() : new List<string>();
+            string wsl = Probe.WslHomeUp;
+            return SearchAll(d, idList, envList, Probe.Home, false).FirstOrDefault()
+                ?? (wsl != null ? SearchAll(d, idList, envList, wsl, true).FirstOrDefault() : null);
+        }
+
         public static void Forget() { lock (cache) cache.Clear(); }
 
         private static Found Search(ServiceDefinition d, string home, bool wsl) { return SearchAll(d, home, wsl).FirstOrDefault(); }
@@ -66,7 +80,14 @@ namespace AIMeter
         /// <summary>Keys in one home, lazily: taking the first one reads no further files.</summary>
         internal static IEnumerable<Found> SearchAll(ServiceDefinition d, string home, bool wsl)
         {
-            var ids = ServiceDefinition.Strings(d.Auth, "ids").DefaultIfEmpty(d.Id).ToList();
+            return SearchAll(d, ServiceDefinition.Strings(d.Auth, "ids").DefaultIfEmpty(d.Id), ServiceDefinition.Strings(d.Auth, "env"), home, wsl);
+        }
+
+        /// <summary>Keys in one home under the given ids and variable names, lazily: taking the first one reads no further files.</summary>
+        internal static IEnumerable<Found> SearchAll(ServiceDefinition d, IEnumerable<string> ids, IEnumerable<string> env, string home, bool wsl)
+        {
+            var idList = ids.ToList();
+            var envList = env != null ? env.ToList() : new List<string>();
             string where = wsl ? " (WSL)" : "";
             foreach (var s in Sources)
             {
@@ -74,7 +95,7 @@ namespace AIMeter
                 {
                     // A dotenv file, as Hermes keeps: the service's own variable names, as in a shell profile.
                     string file = Path.Combine(home, s[1]);
-                    foreach (var name in ServiceDefinition.Strings(d.Auth, "env"))
+                    foreach (var name in envList)
                     {
                         string v = Resolve(FromFile(name, file), home, wsl);
                         if (v != null) { yield return new Found { Key = v, Source = s[0] + where, App = s[0], Home = home, Wsl = wsl, File = file }; break; }
@@ -83,7 +104,7 @@ namespace AIMeter
                 }
                 var doc = ReadJson(Path.Combine(home, s[1]));
                 if (doc == null) continue;
-                foreach (var id in ids)
+                foreach (var id in idList)
                 {
                     string path = s[2].Replace("{id}", id);
                     string v = Resolve(JPath.Str(JPath.Get(doc, path)), home, wsl);
@@ -96,7 +117,7 @@ namespace AIMeter
                 }
             }
             // Read exports from WSL or Windows Git Bash shell profiles.
-            foreach (var name in ServiceDefinition.Strings(d.Auth, "env"))
+            foreach (var name in envList)
             {
                 string v = FromProfiles(name, home);
                 if (Plausible(v)) { yield return new Found { Key = v, Source = L.T("shell profile") + where, App = "profile", Home = home, Wsl = wsl }; break; }

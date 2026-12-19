@@ -309,9 +309,10 @@ namespace AIMeter
 
         /// <summary>
         /// A value a request names as {key:slot}, such as an account id, besides the main secret: the one saved for the
-        /// slot in Settings, then the first of the slot's "env" variables that is set, then the slot's "beside" field
-        /// next to the key a coding agent keeps (or one of those variables exported in the same home). Each is reduced to
-        /// the slot's "pattern", so a value saved with the rest of the address it was copied from still works. Null when absent.
+        /// slot in Settings, then the first of the slot's "env" variables that is set, then, for a slot with "ids" of its
+        /// own, the key found under those ids, and for the other slots the slot's "beside" field next to the key a coding
+        /// agent keeps. Each is reduced to the slot's "pattern", so a value saved with the rest of the address it was
+        /// copied from still works. Null when absent.
         /// </summary>
         private string SlotValue(string slot) { return SlotValueOf(D, slot); }
 
@@ -327,21 +328,43 @@ namespace AIMeter
                 string v = ServiceDefinition.SlotText(spec, ServiceDefinition.Env(name));
                 if (v != null) return v;
             }
-            return d.UsesKey ? FoundBeside(d, spec, KeyFinder.Find(d)) : null;
+            var ids = ServiceDefinition.Strings(spec, "ids").ToList();
+            if (ids.Count > 0)
+            {
+                var found = KeyFinder.Find(d, ids, env);
+                return found == null ? null : ServiceDefinition.SlotText(spec, found.Key);
+            }
+            string besideKey = Json.Str(spec, "besideKey");
+            if (besideKey != null)
+            {
+                var keySpec = Json.Obj(Json.Obj(d.Raw, "keys"), besideKey);
+                var keyIds = ServiceDefinition.Strings(keySpec, "ids").ToList();
+                var found = keyIds.Count > 0
+                    ? KeyFinder.Find(d, keyIds, ServiceDefinition.Strings(keySpec, "env"))
+                    : KeyFinder.Find(d);
+                return FoundBeside(d, spec, SentCredential(d, keySpec, besideKey), found);
+            }
+            return d.UsesKey ? FoundBeside(d, spec, SentCredential(d, d.Auth, null), KeyFinder.Find(d)) : null;
+        }
+
+        /// <summary>The credential the requests send when it is saved or named in the environment; null when a found one is in use.</summary>
+        private static string SentCredential(ServiceDefinition d, Dictionary<string, object> spec, string slot)
+        {
+            foreach (var v in ServiceDefinition.Strings(spec, "env")) { string k = ServiceDefinition.Env(v); if (!string.IsNullOrEmpty(k)) return k; }
+            return slot == null ? ApiKeys.Get(d.Id) : ApiKeys.Get(d.Id + "." + slot);
         }
 
         /// <summary>
-        /// The slot's "beside" value in the entry where a coding agent keeps the service's key: only while that key is the
-        /// one the requests send. A value beside a key belongs to that key, so it is not taken for a key saved in Settings
-        /// or named in the environment that differs from it, as another account's value would then be sent with this key.
+        /// The slot's "beside" value in the entry where a coding agent keeps a key: only while that key is the one the
+        /// requests send. savedKey is the credential in use when it is saved or named in the environment, of the service
+        /// or of the slot "besideKey" names, and null when a found key is in use. A value beside a key belongs to that
+        /// key, so it is not taken for a saved or environmental key that differs from it, as another account's value
+        /// would then be sent with this key.
         /// </summary>
-        internal static string FoundBeside(ServiceDefinition d, Dictionary<string, object> spec, KeyFinder.Found found)
+        internal static string FoundBeside(ServiceDefinition d, Dictionary<string, object> spec, string savedKey, KeyFinder.Found found)
         {
             if (found == null) return null;
-            string key = null;
-            foreach (var v in ServiceDefinition.Strings(d.Auth, "env")) { key = ServiceDefinition.Env(v); if (!string.IsNullOrEmpty(key)) break; }
-            if (string.IsNullOrEmpty(key)) key = ApiKeys.Get(d.Id);
-            if (key != null && !string.Equals(key.Trim(), found.Key, StringComparison.Ordinal)) return null;
+            if (savedKey != null && !string.Equals(savedKey.Trim(), found.Key, StringComparison.Ordinal)) return null;
             return ServiceDefinition.SlotText(spec, KeyFinder.Beside(found, Json.Str(spec, "beside"), ServiceDefinition.Strings(spec, "env")));
         }
 
@@ -509,11 +532,22 @@ namespace AIMeter
             }
             if (token == null && localAnswer == null)
             {
-                problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
-                problemFix = null;
-                live = null;
+                // Additional requests with a credential of their own still run without a main reading: a Token Plan
+                // beside an absent pay-as-you-go account then shows alone, without the notice.
                 usageDoc = null;
                 spend = null;
+                live = new Usage { Source = "live", At = DateTime.Now };
+                FetchMore(null);
+                if (live.Windows.Count == 0)
+                {
+                    live = null;
+                    problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
+                    problemFix = null;
+                    return;
+                }
+                live.Identity = moreOwnScope;
+                problem = null;
+                problemFix = null;
                 return;
             }
             // A request that names an extra value it cannot fill is not sent: Settings then offers that slot.
@@ -604,14 +638,17 @@ namespace AIMeter
         private readonly Dictionary<int, Usage> moreCache = new Dictionary<int, Usage>();
         private readonly Dictionary<int, string> moreCredentials = new Dictionary<int, string>();
         private readonly Dictionary<int, string> moreHints = new Dictionary<int, string>();
+        private string moreOwnScope;   // Credential of the own-credential additional read whose rows filled live without a main reading.
 
-        /// <summary>Extra credential slots to offer in Settings after authentication is rejected.</summary>
+        /// <summary>Extra credential slots to offer in Settings after authentication is rejected or a value is missing.</summary>
         public static readonly HashSet<string> NeedsExtraKey = new HashSet<string>();
 
         /// <summary>
-        /// Fetch additional usage with an optional separate credential; cache each response independently.
-        /// After authentication failures, retry the main credential after six hours or an extra key after one hour.
-        /// Changing either credential invalidates its cached response and authentication backoff.
+        /// Fetch additional usage, an entry whose "key" slot has "ids" with that credential alone, the others with the
+        /// saved slot key or the main credential; cache each response independently. An entry whose own credential, or
+        /// whose request names a {key:slot} value that is missing, is not sent at all: its stale rows are dropped and
+        /// Settings offers the slot. After authentication failures, retry the main credential after six hours or an
+        /// extra key after one hour. Changing either credential invalidates its cached response and backoff.
         /// </summary>
         private void FetchMore(string token)
         {
@@ -641,7 +678,27 @@ namespace AIMeter
                 // did choose (50/800) must still be fetched.
                 if (allGated && !anyResolved) { moreCache.Remove(i); moreBlocked.Remove(i); moreHints.Remove(i); continue; }
                 string slot = Json.Str(spec, "key");
-                string own = slot != null ? ApiKeys.Get(D.Id + "." + slot) : null;
+                var slotSpec = slot != null ? Json.Obj(Json.Obj(D.Raw, "keys"), slot) : null;
+                bool ownCredential = slot != null && ServiceDefinition.Strings(slotSpec, "ids").Any();
+                string own = null;
+                if (ownCredential)
+                {
+                    // A slot with "ids" is a credential of its own: it never falls back to the main credential.
+                    own = SlotValue(slot);
+                    if (own == null)
+                    {
+                        moreCache.Remove(i);
+                        moreBlocked.Remove(i);
+                        moreHints.Remove(i);
+                        lock (NeedsExtraKey) NeedsExtraKey.Add(D.Id + "." + slot);
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (slot != null) own = ApiKeys.Get(D.Id + "." + slot);
+                    if (own == null && token == null) continue;   // Without a main reading, an entry on the main credential has nothing to send with.
+                }
                 string credential = SpendTracker.Scope(D.Id, own ?? token, string.Join(";", gateValues.ToArray()));
                 string previous;
                 if (!moreCredentials.TryGetValue(i, out previous) || previous != credential)
@@ -658,20 +715,44 @@ namespace AIMeter
                     AppendExtra(i, false);
                     continue;
                 }
+                // A request that names an extra value it cannot fill is not sent: Settings then offers that slot.
+                string missing = null;
+                foreach (var named in RequestSlots(req))
+                {
+                    bool absent = SlotValue(named) == null;
+                    lock (NeedsExtraKey)
+                    {
+                        if (absent) NeedsExtraKey.Add(D.Id + "." + named);
+                        else NeedsExtraKey.Remove(D.Id + "." + named);
+                    }
+                    if (absent && missing == null) missing = named;
+                }
+                if (missing != null)
+                {
+                    moreCache.Remove(i);
+                    moreBlocked.Remove(i);
+                    moreHints.Remove(i);
+                    continue;
+                }
                 try
                 {
                     string text = Send(req, own ?? token);
                     SaveRaw("-more" + i + "-raw.json", text);
                     var parsed = Json.ParseAny(text);
                     var extra = Map(parsed, spec);
-                    if (extra != null) { moreCache[i] = extra; fresh = true; }
+                    if (extra != null)
+                    {
+                        moreCache[i] = extra;
+                        fresh = true;
+                        if (ownCredential) moreOwnScope = SpendTracker.Scope(D.Id, own, "");
+                    }
                     // The answer has no rows right now: drop the stale ones instead of showing them as cached until
                     // they age out. An unparseable body (captive portal, CDN error page) is not an empty answer, so
                     // it keeps the cached rows rather than wiping them on a transient failure.
                     else if (parsed != null || specLimits.Any(sg => Json.Str(sg, "limitSetting") != null)) moreCache.Remove(i);
                     moreBlocked.Remove(i);
                     moreHints.Remove(i);
-                    if (slot != null && own == null) lock (NeedsExtraKey) NeedsExtraKey.Remove(D.Id + "." + slot);
+                    if (slot != null) lock (NeedsExtraKey) NeedsExtraKey.Remove(D.Id + "." + slot);
                 }
                 catch (WebException e)
                 {
