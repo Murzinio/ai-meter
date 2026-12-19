@@ -330,7 +330,22 @@ namespace AIMeter
             if (s.AwsBedrockProfile == null) s.AwsBedrockProfile = "";
             if (string.IsNullOrEmpty(s.AwsBedrockRegion)) s.AwsBedrockRegion = "us-east-1";
             if (s.Services == null) s.Services = new System.Collections.Generic.Dictionary<string, bool>();
+            // Kimi Code is part of the Kimi (Moonshot) service. Keep an explicit choice for the unified service;
+            // otherwise carry over the choice of either withdrawn draft card.
+            bool? kimiDraft = null;
+            bool draftValue;
+            if (s.Services.TryGetValue("kimi-code", out draftValue)) kimiDraft = draftValue;
+            if (s.Services.TryGetValue("kimi-web", out draftValue)) kimiDraft = kimiDraft == true || draftValue;
+            s.Services.Remove("kimi-code");
+            s.Services.Remove("kimi-web");
+            if (kimiDraft.HasValue && !s.Services.ContainsKey("moonshot")) s.Services["moonshot"] = kimiDraft.Value;
             if (s.ExpandedServices == null) s.ExpandedServices = new System.Collections.Generic.Dictionary<string, bool>();
+            bool? kimiExpanded = null;
+            if (s.ExpandedServices.TryGetValue("kimi-code", out draftValue)) kimiExpanded = draftValue;
+            if (s.ExpandedServices.TryGetValue("kimi-web", out draftValue)) kimiExpanded = kimiExpanded == true || draftValue;
+            s.ExpandedServices.Remove("kimi-code");
+            s.ExpandedServices.Remove("kimi-web");
+            if (kimiExpanded == true && !s.ExpandedServices.ContainsKey("moonshot")) s.ExpandedServices["moonshot"] = true;
             if (s.NotifyResets == null) s.NotifyResets = new System.Collections.Generic.Dictionary<string, bool>();
             if (s.PillLimits == null) s.PillLimits = new System.Collections.Generic.Dictionary<string, string>();
             if (s.ServiceChoices == null) s.ServiceChoices = new System.Collections.Generic.Dictionary<string, string>();

@@ -47,6 +47,8 @@ namespace AIMeter
             Test("A row whose limitSetting is cleared is dropped, not kept as cached", ExtraRowRemoved);
             Test("An unreachable additional request shows its hint, and a reachable one does not", ExtraUnreachableHint);
             Test("Missing choices survive a restart and expire after ten days", MissingChoice);
+            Test("A selected reset is announced after the service drops the expired row", DroppedRowReset);
+            Test("A kill-on-close job ends the processes in it when it closes", JobEndsProcesses);
             Test("Money changes invalidate the render signature", MoneySignature);
             Test("Every supported language describes estimates, cached data and the welcome window", Translations);
             Test("Budgets reject non-finite amounts", InvalidBudget);
@@ -88,6 +90,7 @@ namespace AIMeter
             VibeTests.Register(Test);
             OpenCodeTests.Register(Test);
             OpenCodeGoTests.Register(Test);
+            KimiCodeTests.Register(Test);
             HardeningTests.Register(Test);
             GrokTests.Register(Test);
             ModalTests.Register(Test);
@@ -738,6 +741,45 @@ namespace AIMeter
 
             var early = ForecastAfter(2, 166, 4, 5);
             Assert(early.RunsOutAt == null, "The average of a window's first hours forecast the whole week.");
+        }
+
+        private static void DroppedRowReset()
+        {
+            Settings.Current.NotifyResets["fixture|5-hour limit|"] = true;
+            var alerts = new Alerts();
+            var seen = new Usage { Source = "live", Identity = "account-a" };
+            seen.Windows.Add(new UsageWindow { Label = "5-hour limit", Used = 40, ResetsAt = DateTime.Now.AddMinutes(-1) });
+            alerts.Check(SnapshotFor(new ProviderState { Id = "fixture", Name = "Fixture", Usage = seen }), Settings.Current);
+
+            // An idle answer keeps rows only until their reset (keepLast), so the row is gone when the reset is due.
+            var other = new Usage { Source = "live", Identity = "account-b", Idle = true };
+            Assert(new Alerts().Check(SnapshotFor(new ProviderState { Id = "fixture", Name = "Fixture", Usage = other }), Settings.Current).Count == 0,
+                "Another account announced this account's reset.");
+            var idle = new Usage { Source = "live", Identity = "account-a", Idle = true };
+            Assert(alerts.Check(SnapshotFor(new ProviderState { Id = "fixture", Name = "Fixture", Usage = idle }), Settings.Current).Count == 1,
+                "A selected reset was not announced after the service dropped the expired row.");
+        }
+
+        private static void JobEndsProcesses()
+        {
+            // cmd.exe runs ping, a child started after joining: both must end when the job closes.
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c \"ping -n 30 127.0.0.1 >nul\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using (var process = System.Diagnostics.Process.Start(start))
+            {
+                try
+                {
+                    var job = new KillOnCloseJob();
+                    Assert(job.Add(process), "The process did not join the job.");
+                    Assert(!process.WaitForExit(500), "The fixture ended before the job closed.");
+                    job.Dispose();
+                    Assert(process.WaitForExit(5000), "Closing the job left its process running.");
+                }
+                finally { if (!process.HasExited) process.Kill(); }
+            }
         }
 
         private static void MissingChoice()

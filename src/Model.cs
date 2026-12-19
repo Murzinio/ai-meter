@@ -31,6 +31,12 @@ namespace AIMeter
         public bool Hidden;       // Pill-only metric; the card presents these values in its spending summary.
         public DateTime? CachedAt; // Last successful extra response, when a later request failed.
         public DateTime? MeasuredAt; // Original response time for an independently fetched extra metric.
+        /// <summary>
+        /// Optional account scope for this window, overriding Usage.Identity; null uses Usage.Identity.
+        /// Unidentified marks a window whose account cannot be known, so history and forecasts must not attribute it.
+        /// </summary>
+        public string Account;
+        public bool Unidentified;
         public double? Amount;    // Numeric standalone value, such as a balance or a count; never parse a translated caption.
         public string AmountUnit; // A currency, "credits", "percent", or CountPrefix and what is counted.
 
