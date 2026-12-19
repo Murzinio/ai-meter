@@ -22,6 +22,9 @@ namespace AIMeter
     {
         internal const string ServiceId = "moonshot";
         private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(12);
+        // The whole usage request, body included: each read has its own timeout, but a server that trickles bytes
+        // could otherwise keep the reading busy and the CLI running for as long as it liked.
+        private static readonly TimeSpan UsageDeadline = TimeSpan.FromSeconds(30);
         private const int MaxBody = 1 << 20;
 
         private readonly ServiceDefinition definition;
@@ -440,7 +443,8 @@ namespace AIMeter
         /// <summary>
         /// One session with the CLI: start its local server, take the usage answer from it, then leave no server
         /// behind. The server shuts itself down through its own endpoint when the answer came; otherwise the whole
-        /// process tree is ended. Every fault — the CLI that cannot start, no ready line, a refused request — is
+        /// process tree is ended. The CLI also runs in a kill-on-close job, so whatever is left when the session
+        /// ends, or when AI Meter exits or crashes during it, ends with it. Every fault — the CLI that cannot start, no ready line, a refused request — is
         /// reported as false and never reaches the card as an error.
         /// </summary>
         private static bool AskCli(string exe, out string body, out LoopbackServer server, out string token)
@@ -449,9 +453,11 @@ namespace AIMeter
             server = null;
             token = null;
             Process p = null;
+            var job = new KillOnCloseJob();
             try
             {
                 p = Start(exe);
+                job.Add(p);   // Right after the start, before cmd.exe starts the CLI, so the CLI joins too.
                 p.ErrorDataReceived += (sender, e) => { };   // Start-up chatter is consumed, never shown.
                 p.BeginErrorReadLine();
                 if (!Ready(p, out server, out token)) return false;
@@ -469,6 +475,7 @@ namespace AIMeter
                     catch (Exception) { /* The dispose below must still run. */ }
                     p.Dispose();
                 }
+                job.Dispose();   // Ends anything still running, such as a server its launcher left behind.
             }
         }
 
@@ -481,7 +488,7 @@ namespace AIMeter
         {
             var psi = new ProcessStartInfo
             {
-                FileName = "cmd.exe",
+                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
                 Arguments = "/d /s /c \"\"%AIMETER_KIMI_CLI%\" web --json --port 0\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -584,6 +591,8 @@ namespace AIMeter
             try
             {
                 req.Headers["Authorization"] = "Bearer " + token;
+                // Past the deadline the request is aborted, and the pending read ends in an exception.
+                using (new System.Threading.Timer(_ => req.Abort(), null, UsageDeadline, Timeout.InfiniteTimeSpan))
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 {
                     if ((int)resp.StatusCode >= 300) return false;   // A redirect is not an answer.
@@ -646,7 +655,7 @@ namespace AIMeter
         {
             try
             {
-                Probe.Run("taskkill.exe", "/PID " + p.Id.ToString(CultureInfo.InvariantCulture) + " /T /F", 10000, null);
+                Probe.Run(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/PID " + p.Id.ToString(CultureInfo.InvariantCulture) + " /T /F", 10000, null);
                 if (!p.HasExited) p.Kill();
             }
             catch (InvalidOperationException) { /* The process already exited. */ }

@@ -152,9 +152,13 @@ namespace AIMeter
                 string id = kv.Key.Substring(0, Math.Max(0, kv.Key.IndexOf('|')));
                 var provider = s.Providers.FirstOrDefault(p => p.Id == id);
                 if (provider == null || provider.Usage == null) continue;
+                // A service may drop a row at its reset (idle answers keep rows only until then), so a missing row
+                // is checked against the service's account. A present row is checked against its own account, and
+                // a row whose account cannot be known never announces.
                 var window = provider.Usage.Windows.FirstOrDefault(w => kv.Key == provider.Id + "|" + w.Key);
-                if (window == null || window.Unidentified) continue;
-                if (st.Identity != (window.Account ?? provider.Usage.Identity)) continue;
+                if (window != null && window.Unidentified) continue;
+                string account = window != null && window.Account != null ? window.Account : provider.Usage.Identity;
+                if (st.Identity != account) continue;
                 st.Announced = st.Reset;
                 changed = true;
                 // Avoid delayed reset notifications after a long shutdown or lock.
