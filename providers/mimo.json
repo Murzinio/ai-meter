@@ -64,8 +64,8 @@
       "request": { "url": "{key:base}/platform/token_plan", "headers": { "Authorization": "Bearer {token}" } },
       "limits": [
         { "label": "Plan credits", "short": "month", "used": "quota.used_credits", "limit": "quota.total_credits", "remaining": "quota.remaining_credits", "starts": "period.start_at", "resets": "period.end_at" },
-        { "label": "Credits left", "short": "m", "balance": "quota.remaining_credits", "unit": "credits" },
-        { "label": "Monthly credits", "short": "m", "balance": "quota.total_credits", "unit": "credits" }
+        { "label": "Credits left", "short": "m", "balance": "quota.remaining_credits", "unit": "credits", "starts": "period.start_at", "resets": "period.end_at" },
+        { "label": "Monthly credits", "short": "m", "balance": "quota.total_credits", "unit": "credits", "starts": "period.start_at", "resets": "period.end_at" }
       ]
     }
   ],

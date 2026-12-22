@@ -8,10 +8,12 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace AIMeter
 {
-    /// <summary>The Token Plan rows of the Xiaomi MiMo card (providers\mimo.json) against the endpoint's answer of 2026-12-19, and the keys the MiMo Code CLI keeps.</summary>
+    /// <summary>The Token Plan rows of the Xiaomi MiMo card (providers\mimo.json) against the endpoint's answer shape, and the keys the MiMo Code CLI keeps.</summary>
     internal static class MimoTokenPlanTests
     {
         internal static void Register(Action<string, Action> test)
@@ -19,6 +21,7 @@ namespace AIMeter
             test("The Token Plan rows of the MiMo card map to credits with their window, reset and no money", PlanCredits);
             test("Each cluster's tp- key is found under its own id, with its address beside it, and a pay-as-you-go key is never used", ClusterKeys);
             test("The cluster address is one of the service's three, so a key is never sent elsewhere", ClusterAllowlist);
+            test("A key pattern skips an invalid discovered key and accepts a later alias", PatternSkipsInvalidKeys);
             test("An address beside a found plan key goes only with that key, not with one saved in Settings", BesideFollowsKey);
             test("Without a pay-as-you-go key the Token Plan rows still show, without the notice", NoMainKey);
             test("With a pay-as-you-go key saved and no plan key, no Token Plan cluster is asked and the slot is offered", MainKeyOnly);
@@ -26,19 +29,26 @@ namespace AIMeter
             test("A refused Token Plan request shows no rows and offers its slot", RefusedPlanKey);
             test("A Token Plan request without its cluster address is not sent", MissingBaseAddress);
             test("A Token Plan key is never taken for the pay-as-you-go key", KeyTypes);
-            test("A refused pay-as-you-go key does not hide the Token Plan", RefusedMainKey);
+            test("A refused pay-as-you-go key keeps its notice beside the Token Plan", RefusedMainKey);
+            test("Removing the pay-as-you-go key drops its spending and budget from the plan-only card", RemovedMainKeyDropsSpending);
             test("Without a main key, an additional request on a key saved beside it is not sent", NoMainReadingForSavedSideKey);
             test("A changed cluster address is asked at once, whatever an earlier refusal blocked", ChangedAddressAsksAgain);
-            test("The card's identity joins the pay-as-you-go key and the Token Plan key", IdentityFollowsBothKeys);
+            test("Each row keeps its own account when either key changes", AccountsFollowTheirOwnKeys);
+            test("A Token Plan rate limit does not back off the pay-as-you-go requests", PlanRateLimitStaysWithPlan);
+            test("The MiMo card keeps its budget row beside all eight account rows", CardKeepsBudgetRow);
             test("Cached rows of an additional request end at their reset", CachedRowsEndAtReset);
         }
 
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
 
-        /// <summary>The endpoint's real answer of 2026-12-19, which holds nothing sensitive.</summary>
-        private const string Sample =
-            "{\"object\":\"token_plan\",\"plan_code\":\"lite\",\"period\":{\"start_at\":\"2026-12-19 09:15:55\",\"end_at\":\"2027-01-19 23:59:59\"}," +
+        /// <summary>The endpoint's answer shape, with a moving period so the fetch tests never expire.</summary>
+        private static readonly DateTime SampleStart = DateTime.UtcNow.Date.AddDays(-4).AddHours(9).AddMinutes(15).AddSeconds(55);
+        private static readonly DateTime SampleEnd = DateTime.UtcNow.Date.AddDays(27).AddHours(23).AddMinutes(59).AddSeconds(59);
+        private static readonly string Sample =
+            "{\"object\":\"token_plan\",\"plan_code\":\"lite\",\"period\":{\"start_at\":\"" + Stamp(SampleStart) + "\",\"end_at\":\"" + Stamp(SampleEnd) + "\"}," +
             "\"quota\":{\"total_credits\":4100000000,\"used_credits\":0,\"remaining_credits\":4100000000},\"auto_renew\":true,\"claw_enabled\":false}";
+
+        private static string Stamp(DateTime value) { return value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); }
 
         /// <summary>A balance answer beside a day of usage, so the pay-as-you-go half of the card yields its rows.</summary>
         private const string PaygAnswer =
@@ -84,9 +94,9 @@ namespace AIMeter
             Assert(Math.Abs(MapPlan(Sample.Replace("\"used_credits\":0,", "").Replace("\"remaining_credits\":4100000000", "\"remaining_credits\":1025000000")).Windows.Single(x => x.Label == "Plan credits").Used - 75) < 1e-6,
                 "The remaining credits were not read when used is left out.");
             // The timestamps are UTC with a space instead of "T" (yyyy-MM-dd HH:mm:ss); a local reading shifts them.
-            Assert(w.StartedAt.HasValue && w.StartedAt.Value.ToUniversalTime() == new DateTime(2026, 12, 19, 9, 15, 55, DateTimeKind.Utc),
+            Assert(w.StartedAt.HasValue && w.StartedAt.Value.ToUniversalTime() == SampleStart,
                 "The period's start was not read as UTC.");
-            Assert(w.ResetsAt.HasValue && w.ResetsAt.Value.ToUniversalTime() == new DateTime(2027, 1, 19, 23, 59, 59, DateTimeKind.Utc),
+            Assert(w.ResetsAt.HasValue && w.ResetsAt.Value.ToUniversalTime() == SampleEnd,
                 "The period's end was not read as the UTC reset.");
             Assert(w.Spent == null, "The credits row became money.");
             // Without a currency the bar is a percentage only: the credit figures are the two count rows beside it.
@@ -96,6 +106,9 @@ namespace AIMeter
             Assert(all.Count == 3 && left.NoBar && total.NoBar && left.AmountUnit == UsageWindow.CountPrefix + "credits" && total.AmountUnit == UsageWindow.CountPrefix + "credits",
                 "The credit figures are not two counts beside the bar.");
             Assert(Math.Abs(left.Amount.Value - 4100000000d) < 1d && Math.Abs(total.Amount.Value - 4100000000d) < 1d, "The credit counts were not read.");
+            Assert(all.All(x => x.StartedAt.HasValue && x.StartedAt.Value.ToUniversalTime() == SampleStart
+                    && x.ResetsAt.HasValue && x.ResetsAt.Value.ToUniversalTime() == SampleEnd),
+                "A credit row can outlive the plan period because it has no reset.");
 
             // The credits are counts of the merged card: they stay out of the MCP spend report.
             var state = new ProviderState { Id = "mimo", Name = "Xiaomi MiMo", Usage = MapPlan(Sample) };
@@ -200,6 +213,30 @@ namespace AIMeter
             Assert(DefinedProvider.FoundBeside(d, spec, null, own) == ClusterBase("sgp"), "A cluster's address was refused beside its key.");
         }
 
+        private static void PatternSkipsInvalidKeys()
+        {
+            var d = Definition();
+            string json = "{\"xiaomi\":{\"type\":\"api\",\"key\":\"" + TokenPlanKey("ams") + "\"},"
+                + "\"mimo\":{\"type\":\"api\",\"key\":\"" + PayAsYouGoKey + "\"},"
+                + "\"xiaomi-token-plan-ams\":{\"type\":\"api\",\"key\":\"" + PayAsYouGoKey + "\",\"metadata\":{\"base_url\":\"" + ClusterBase("ams") + "\"}},"
+                + "\"xiaomi-token-plan-sgp\":{\"type\":\"api\",\"key\":\"" + TokenPlanKey("sgp") + "\",\"metadata\":{\"base_url\":\"" + ClusterBase("sgp") + "\"}}}";
+            string home = Home(@".local\share\mimocode\auth.json", json);
+
+            var mainIds = ServiceDefinition.Strings(d.Auth, "ids").ToList();
+            var main = KeyFinder.SearchAccepted(d, mainIds, ServiceDefinition.Strings(d.Auth, "env"), home, false,
+                key => ServiceDefinition.SlotText(d.Auth, key));
+            Assert(main != null && main.Key == PayAsYouGoKey && main.Alias == "mimo",
+                "The main key pattern rejected the first alias instead of accepting a later pay-as-you-go key.");
+
+            var planSpec = Json.Obj(Json.Obj(d.Raw, "keys"), "plan");
+            var planIds = ServiceDefinition.Strings(planSpec, "ids").ToList();
+            var plan = KeyFinder.SearchAccepted(d, planIds, null, home, false, key => ServiceDefinition.SlotText(planSpec, key));
+            Assert(plan != null && plan.Key == TokenPlanKey("sgp") && plan.Alias == "xiaomi-token-plan-sgp",
+                "The plan key pattern rejected the first alias instead of accepting a later Token Plan key.");
+            Assert(KeyFinder.Beside(plan, "metadata.base_url", null) == ClusterBase("sgp"),
+                "The accepted key lost the cluster address stored beside it.");
+        }
+
         private static void BesideFollowsKey()
         {
             var d = Definition();
@@ -243,6 +280,15 @@ namespace AIMeter
 
         private static string Problem(DefinedProvider p) { return (string)typeof(DefinedProvider).GetField("problem", Private).GetValue(p); }
 
+        private static object Spend(DefinedProvider p) { return typeof(DefinedProvider).GetField("spend", Private).GetValue(p); }
+
+        private static ProviderState Collect(DefinedProvider p)
+        {
+            // Keep collection from scanning the real agent sessions on the machine running the tests.
+            typeof(AgentCosts).GetField("scannedAt", Private).SetValue(null, DateTime.Now);
+            return p.Collect(new Probe(Settings.Current) { AllowNetwork = false });
+        }
+
         /// <summary>Fetch takes the request alone on older sources, and the token and sign-in reading on newer ones.</summary>
         private static void Fetch(DefinedProvider p, object token)
         {
@@ -277,10 +323,12 @@ namespace AIMeter
         private static void RefusedMainKey()
         {
             ClearOffers();
-            using (var payg = new Recorder("{\"error\":\"invalid_api_key\"}", r => 401))
+            int paygStatus = 200;
+            using (var payg = new Recorder(PaygAnswer, r => paygStatus))
             using (var plan = new Recorder(Sample))
             using (new WithoutDiscovery())
             {
+                Settings.Current.Budgets["mimo"] = "10|month";
                 ApiKeys.Save("mimo", PayAsYouGoKey);
                 ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
                 ApiKeys.Save("mimo.base", plan.Url + "/v1");
@@ -288,17 +336,68 @@ namespace AIMeter
                 {
                     var p = Provider(payg.Url);
                     Fetch(p, Token(p));
+                    Assert(Spend(p) != null && Live(p).Windows.Count == 8 && Collect(p).Usage.Windows.Any(w => w.Budget),
+                        "The fixture did not start with both accounts, pay-as-you-go spending and a budget.");
+
+                    paygStatus = 401;
+                    Fetch(p, Token(p));
                     var live = Live(p);
                     Assert(live != null && live.Windows.Count == 3 && live.Windows[0].Label == "Plan credits",
                         "A refused pay-as-you-go key hid the Token Plan.");
-                    Assert(Problem(p) == null, "The refusal of the pay-as-you-go key was shown as if the card had nothing.");
-                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The Token Plan was not read.");
+                    Assert(Spend(p) == null, "The refused pay-as-you-go key left its old spending on the plan-only card.");
+                    Assert(Problem(p) != null && Problem(p).Contains("not accepted"), "The pay-as-you-go refusal was cleared by the plan rows.");
+                    var state = Collect(p);
+                    Assert(state.Usage != null && state.Usage.Windows.Count == 3 && !state.Usage.Windows.Any(w => w.Budget)
+                            && state.Notice == L.T(Problem(p)) && state.NeedsLogin,
+                        "The plan rows hid the refusal, kept the old budget or produced a false Connected status.");
+                    lock (plan.Requests) Assert(plan.Requests.Count == 2, "The Token Plan was not read beside both pay-as-you-go answers.");
                 }
                 finally
                 {
                     ApiKeys.Remove("mimo");
                     ApiKeys.Remove("mimo.plan");
                     ApiKeys.Remove("mimo.base");
+                    Settings.Current.Budgets.Remove("mimo");
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void RemovedMainKeyDropsSpending()
+        {
+            ClearOffers();
+            using (var payg = new Recorder(PaygAnswer))
+            using (var plan = new Recorder(Sample))
+            using (new WithoutDiscovery())
+            {
+                Settings.Current.Budgets["mimo"] = "10|month";
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    Assert(Spend(p) != null && Collect(p).Usage.Windows.Any(w => w.Budget),
+                        "The fixture did not start with pay-as-you-go spending and a budget.");
+
+                    ApiKeys.Remove("mimo");
+                    Fetch(p, null);
+                    var live = Live(p);
+                    Assert(live != null && live.Windows.Count == 3 && live.Windows.All(w => w.Account != null),
+                        "Removing the pay-as-you-go key did not leave a plan-only card.");
+                    Assert(Spend(p) == null, "The removed pay-as-you-go account left its spending on the plan-only card.");
+                    var state = Collect(p);
+                    Assert(!state.Usage.Windows.Any(w => w.Budget || w.Label.StartsWith("Spent", StringComparison.Ordinal)),
+                        "The removed pay-as-you-go account left a spending row or budget bar on the plan-only card.");
+                    Assert(state.Notice == null && !state.NeedsLogin, "A plan-only subscriber was asked for a pay-as-you-go key.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    Settings.Current.Budgets.Remove("mimo");
                     ClearOffers();
                 }
             }
@@ -360,7 +459,7 @@ namespace AIMeter
             }
         }
 
-        private static void IdentityFollowsBothKeys()
+        private static void AccountsFollowTheirOwnKeys()
         {
             using (var payg = new Recorder(PaygAnswer))
             using (var plan = new Recorder(Sample))
@@ -368,21 +467,33 @@ namespace AIMeter
             {
                 ApiKeys.Save("mimo", PayAsYouGoKey);
                 var p = Provider(payg.Url);
+                Func<UsageWindow, bool> planRow = w => w.Label == "Plan credits" || w.Label == "Credits left" || w.Label == "Monthly credits";
                 try
                 {
+                    string paygScope = SpendTracker.Scope("mimo", PayAsYouGoKey, "");
                     Fetch(p, Token(p));
-                    string paygOnly = Live(p).Identity;
+                    Assert(Live(p).Identity == paygScope && Live(p).Windows.All(w => w.Account == paygScope),
+                        "The pay-as-you-go rows do not have their own account identity.");
+
                     ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
                     ApiKeys.Save("mimo.base", plan.Url + "/v1");
                     Fetch(p, Token(p));
-                    string both = Live(p).Identity;
+                    var both = Live(p);
+                    string amsScope = SpendTracker.Scope("mimo", TokenPlanKey("ams"), "");
+                    Assert(both.Identity == paygScope && both.Windows.Count == 8 && both.Windows.Count(planRow) == 3,
+                        "The card identity still joins the two accounts instead of scoping each row.");
+                    Assert(both.Windows.Where(w => !planRow(w)).All(w => w.Account == paygScope)
+                            && both.Windows.Where(planRow).All(w => w.Account == amsScope),
+                        "Adding the Token Plan changed the pay-as-you-go rows' account.");
+
                     ApiKeys.Save("mimo.plan", TokenPlanKey("sgp"));
                     Fetch(p, Token(p));
-                    string other = Live(p).Identity;
-                    Assert(both == SpendTracker.Scope("mimo", PayAsYouGoKey, "") + "+" + SpendTracker.Scope("mimo", TokenPlanKey("ams"), ""),
-                        "The card's identity does not join the main key and the plan key.");
-                    Assert(both != paygOnly && both != other && other.Contains(SpendTracker.Scope("mimo", TokenPlanKey("sgp"), "")),
-                        "Another plan key kept the first account's identity.");
+                    var other = Live(p);
+                    string sgpScope = SpendTracker.Scope("mimo", TokenPlanKey("sgp"), "");
+                    Assert(other.Identity == paygScope && other.Windows.Where(w => !planRow(w)).All(w => w.Account == paygScope),
+                        "Changing the Token Plan key reset the pay-as-you-go rows' identity.");
+                    Assert(other.Windows.Where(planRow).All(w => w.Account == sgpScope) && other.Windows.All(w => w.Account != amsScope),
+                        "Changing the Token Plan key kept the first plan account's identity.");
                 }
                 finally
                 {
@@ -391,6 +502,54 @@ namespace AIMeter
                     ApiKeys.Remove("mimo.base");
                 }
             }
+        }
+
+        private static void PlanRateLimitStaysWithPlan()
+        {
+            NetworkBackoff.Clear();
+            ClearOffers();
+            using (var payg = new Recorder(PaygAnswer))
+            using (var plan = new Recorder(Sample, path => 429))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    lock (payg.Requests) Assert(payg.Requests.Count == 3, "The pay-as-you-go fixture was not read.");
+                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The Token Plan rate-limit fixture was not read.");
+                    Assert(NetworkBackoff.Ready("mimo"), "A Token Plan 429 backed off the whole MiMo service.");
+
+                    Fetch(p, Token(p));
+                    lock (payg.Requests) Assert(payg.Requests.Count == 6, "The Token Plan 429 stopped the pay-as-you-go requests.");
+                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The Token Plan ignored its own rate-limit backoff.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    NetworkBackoff.Clear();
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void CardKeepsBudgetRow()
+        {
+            var p = new ProviderState { Id = "mimo", Name = "Xiaomi MiMo", Usage = new Usage { Source = "live", At = DateTime.Now } };
+            string[] labels = { "Balance", "API usage this month (UTC)", "Requests this month", "Tokens this month",
+                "API usage today (UTC)", "Plan credits", "Credits left", "Monthly credits" };
+            foreach (string label in labels)
+                p.Usage.Windows.Add(new UsageWindow { Label = label, Short = "m", NoBar = true, RightText = "1", ResetsAt = DateTime.Now.AddDays(2) });
+            p.Usage.Windows.Add(new UsageWindow { Label = "Monthly budget", Short = "$", Budget = true, NoBar = true, RightText = "Spending unavailable" });
+
+            var texts = Texts(Ui.ProviderCard(p, false, () => { }, slot => { }));
+            foreach (string label in labels.Concat(new[] { "Monthly budget" }))
+                Assert(texts.Any(t => t.StartsWith(label, StringComparison.Ordinal)), "The MiMo card cut off " + label + ".");
         }
 
         private static void CachedRowsEndAtReset()
@@ -428,7 +587,7 @@ namespace AIMeter
                     Assert(live != null && live.Source == "live" && live.Windows.Count == 3
                         && live.Windows[0].Label == "Plan credits" && Math.Abs(live.Windows[0].Used) < 1e-9,
                         "The Token Plan rows did not show without a pay-as-you-go key.");
-                    Assert(live.Identity != null && live.Identity.StartsWith("mimo|", StringComparison.Ordinal),
+                    Assert(live.Windows.All(w => w.Account == SpendTracker.Scope("mimo", TokenPlanKey("ams"), "")),
                         "The Token Plan rows were not tied to the plan credential.");
                     Assert(Problem(p) == null, "The card asked for a key although the Token Plan was showing.");
                     lock (DefinedProvider.NeedsExtraKey)
@@ -578,6 +737,20 @@ namespace AIMeter
                     ClearOffers();
                 }
             }
+        }
+
+        /// <summary>The text of every TextBlock in a control tree.</summary>
+        private static List<string> Texts(DependencyObject root)
+        {
+            var list = new List<string>();
+            var text = root as TextBlock;
+            if (text != null)
+            {
+                list.Add(text.Text);
+                foreach (var run in text.Inlines.OfType<System.Windows.Documents.Run>()) list.Add(run.Text);
+            }
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) list.AddRange(Texts(child));
+            return list;
         }
 
         /// <summary>A loopback server that answers every request with one body and records each request; status may refuse a path.</summary>

@@ -112,8 +112,10 @@ namespace AIMeter
             if (live != null) st.Usage = Decorate(signInProblem != null || (DateTime.Now - live.At).TotalMinutes > interval + 2 ? live.AsCache() : live, p, DateTime.Now);
             st.Hint = live != null && MoreHint != null ? L.T(MoreHint) : null;
             if (signInRead != null) st.Refreshing = signInRead.Busy;
-            if (problem != null && live == null)
+            if (problem != null)
             {
+                // An account of its own can still show rows when the main credential is refused. Keep those rows, but
+                // do not let them hide the refusal or turn the service's connection status into a false "Connected".
                 st.NeedsLogin = true;
                 st.Notice = L.T(problem);
                 st.Fix = problemFix;
@@ -332,8 +334,9 @@ namespace AIMeter
             var ids = ServiceDefinition.Strings(spec, "ids").ToList();
             if (ids.Count > 0)
             {
-                var found = KeyFinder.Find(d, ids, env);
-                return found == null ? null : ServiceDefinition.SlotText(spec, found.Key);
+                // Filter every discovered key, not only the first: an earlier alias can hold another key type.
+                var found = KeyFinder.Find(d, ids, env, key => ServiceDefinition.SlotText(spec, key));
+                return found == null ? null : found.Key;
             }
             string besideKey = Json.Str(spec, "besideKey");
             if (besideKey != null)
@@ -341,7 +344,7 @@ namespace AIMeter
                 var keySpec = Json.Obj(Json.Obj(d.Raw, "keys"), besideKey);
                 var keyIds = ServiceDefinition.Strings(keySpec, "ids").ToList();
                 var found = keyIds.Count > 0
-                    ? KeyFinder.Find(d, keyIds, ServiceDefinition.Strings(keySpec, "env"))
+                    ? KeyFinder.Find(d, keyIds, ServiceDefinition.Strings(keySpec, "env"), key => AcceptKey(keySpec, key))
                     : KeyFinder.Find(d);
                 return FoundBeside(d, spec, SentCredential(d, keySpec, besideKey), found);
             }
@@ -542,9 +545,10 @@ namespace AIMeter
             if (token == null && localAnswer == null)
             {
                 // Additional requests with a credential of their own still run without a main reading: a Token Plan
-                // beside an absent pay-as-you-go account then shows alone, without the notice.
+                // beside an absent pay-as-you-go account then shows alone, without the notice. The main account's
+                // spending and budget must not survive on that plan-only card.
                 ReadOwnAccounts();
-                if (live == null) problem = Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage");
+                problem = live == null ? Json.Str(D.Auth, "notice") ?? (D.UsesKey ? "Add your API key in Settings to see your usage" : "Sign in to see your usage") : null;
                 problemFix = null;
                 return;
             }
@@ -602,7 +606,11 @@ namespace AIMeter
                 if (plan != null && plan.StartsWith(D.Name + " ", StringComparison.OrdinalIgnoreCase)) plan = plan.Substring(D.Name.Length + 1);
                 live = KeepLast(doc, text, Map(doc, D.Raw), scope, DateTime.Now);
                 usageDoc = live != null ? doc : null;
-                if (live != null) live.Identity = credentialScope;
+                if (live != null)
+                {
+                    live.Identity = credentialScope;
+                    foreach (var w in live.Windows) w.Account = credentialScope;
+                }
                 problem = live == null ? "The service answered without usage data" : null;
                 problemFix = "settings";
                 spend = ReadSpend(doc);
@@ -612,7 +620,6 @@ namespace AIMeter
                     SpendTracker.Record(spendScope, spend.Total, spend.Balance);
                 }
                 if (live != null) FetchMore(token);
-                if (live != null && ownIdentity != null) live.Identity = credentialScope + "+" + ownIdentity;
             }
             catch (WebException e)
             {
@@ -639,24 +646,22 @@ namespace AIMeter
         private readonly Dictionary<int, Usage> moreCache = new Dictionary<int, Usage>();
         private readonly Dictionary<int, string> moreCredentials = new Dictionary<int, string>();
         private readonly Dictionary<int, string> moreHints = new Dictionary<int, string>();
-        /// <summary>The scopes of the additional requests that have a credential of their own, by entry, and their join for the card's identity.</summary>
-        private readonly SortedDictionary<int, string> ownScopes = new SortedDictionary<int, string>();
-        private string ownIdentity;
         private Dictionary<string, string> requestSlots;   // The extra slots resolved once for the request being sent, so that it sends what was checked.
 
         /// <summary>
         /// The additional requests that have a credential of their own, for a card whose main request gave no reading:
-        /// without a key, or with one refused. With rows from them the card shows those accounts alone and without the
-        /// notice; without any, the notice stands.
+        /// without a key, or with one refused. The main account's rows, spending and budget are dropped; each remaining
+        /// row keeps its own account identity. The caller decides whether an absent or refused main key leaves a notice.
         /// </summary>
         private void ReadOwnAccounts()
         {
+            usageDoc = null;
+            spend = null;
+            spendScope = null;
+            plan = null;
             live = new Usage { Source = "live", At = DateTime.Now };
             FetchMore(null);
-            if (live.Windows.Count == 0) { live = null; return; }
-            live.Identity = ownIdentity;
-            problem = null;
-            problemFix = null;
+            if (live.Windows.Count == 0) live = null;
         }
 
         /// <summary>Extra credential slots to offer in Settings after authentication is rejected or a value is missing.</summary>
@@ -667,7 +672,7 @@ namespace AIMeter
         /// saved slot key or the main credential; cache each response independently. An entry whose own credential, or
         /// whose request names a {key:slot} value that is missing, is not sent at all: its stale rows are dropped and
         /// Settings offers the slot. After authentication failures, retry the main credential after six hours or an
-        /// extra key after one hour. Changing either credential invalidates its cached response and backoff.
+        /// extra key after one hour. Changing the credential an entry uses invalidates its cached response and backoff.
         /// </summary>
         private void FetchMore(string token)
         {
@@ -709,11 +714,9 @@ namespace AIMeter
                         moreCache.Remove(i);
                         moreBlocked.Remove(i);
                         moreHints.Remove(i);
-                        ownScopes.Remove(i);
                         lock (NeedsExtraKey) NeedsExtraKey.Add(D.Id + "." + slot);
                         continue;
                     }
-                    ownScopes[i] = SpendTracker.Scope(D.Id, own, "");
                 }
                 else
                 {
@@ -735,9 +738,17 @@ namespace AIMeter
                     moreBlocked.Remove(i);
                     moreHints.Remove(i);
                 }
+                // A rate limit on an account with its own credential must not stop the main account's requests. The
+                // credential in this scope also makes a changed key or address start with a clean backoff.
+                string backoff = ownCredential ? D.Id + ".more." + i + "|" + credential : D.Id;
                 DateTime until;
                 bool fresh = false;
                 if (moreBlocked.TryGetValue(i, out until) && DateTime.Now < until)
+                {
+                    AppendExtra(i, false);
+                    continue;
+                }
+                if (ownCredential && !NetworkBackoff.Ready(backoff))
                 {
                     AppendExtra(i, false);
                     continue;
@@ -769,6 +780,11 @@ namespace AIMeter
                     var extra = Map(parsed, spec);
                     if (extra != null)
                     {
+                        // History, forecasts and alerts follow this row's account, not whichever other account happens
+                        // to share the card. Cache invalidation still uses the fuller credential fingerprint above.
+                        string account = SpendTracker.Scope(D.Id, own ?? token, "");
+                        extra.Identity = account;
+                        foreach (var w in extra.Windows) w.Account = account;
                         moreCache[i] = extra;
                         fresh = true;
                     }
@@ -782,7 +798,7 @@ namespace AIMeter
                 }
                 catch (WebException e)
                 {
-                    NetworkBackoff.Note(D.Id, e);
+                    NetworkBackoff.Note(backoff, e);
                     if (Refused(e))
                     {
                         moreBlocked[i] = DateTime.Now.AddHours(own == null ? 6 : 1);
@@ -793,7 +809,6 @@ namespace AIMeter
                 catch (IOException) { NoteUnreachable(i, req, false); }
                 AppendExtra(i, fresh);
             }
-            ownIdentity = ownScopes.Count == 0 ? null : string.Join("|", ownScopes.Select(kv => kv.Value).ToArray());
         }
 
         /// <summary>Remember why an additional read is not running, when the request names an "unreachableHint". Only a
@@ -829,6 +844,7 @@ namespace AIMeter
                 {
                     Label = w.Label, Suffix = w.Suffix, Short = w.Short, Used = w.Used, Spent = w.Spent,
                     RightText = w.RightText, NoBar = w.NoBar, StartedAt = w.StartedAt, ResetsAt = w.ResetsAt,
+                    Account = w.Account, Unidentified = w.Unidentified,
                     CachedAt = fresh ? (DateTime?)null : cached.At,
                     MeasuredAt = cached.At, Amount = w.Amount, AmountUnit = w.AmountUnit, IsEstimated = w.IsEstimated,
                 });

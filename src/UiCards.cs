@@ -160,10 +160,14 @@ namespace AIMeter
             var limits = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             if (p.Usage != null && p.Usage.Windows.Count > 0)
             {
-                // A card keeps six rows; Bedrock's seven have no inline reset, and Xiaomi MiMo's eighth is the Token Plan
-                // beside its pay-as-you-go balance and usage.
+                // A card keeps six rows; Bedrock's seven have no inline reset, and Xiaomi MiMo's eight account rows are
+                // the pay-as-you-go balance and usage beside the Token Plan. Its budget is additional, not the row that
+                // gets cut when those eight are present.
                 bool bedrock = p.Id == BedrockProvider.IdValue;
-                foreach (var w in p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).Take(bedrock ? 7 : p.Id == "mimo" ? 8 : 6))
+                var rows = p.Usage.Windows.Where(x => !x.Hidden && !RowHidden(p.Id, x.Key)).ToList();
+                int rowCap = bedrock ? 7 : p.Id == "mimo" ? 8 : 6;
+                if (p.Id == "mimo") rowCap += rows.Count(w => w.Budget);
+                foreach (var w in rows.Take(rowCap))
                     limits.Children.Add(UsageRow(w, p.Usage, brand, showInlineReset: !bedrock));
             }
             else if (!p.NeedsLogin && p.Catalogue == null)   // A service with only a model list has no limits to wait for.

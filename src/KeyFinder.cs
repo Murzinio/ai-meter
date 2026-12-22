@@ -43,7 +43,7 @@ namespace AIMeter
         private sealed class Entry { public DateTime At; public Found Value; }
         private static readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>();
 
-        /// <summary>Return the first discovered key or null, rereading files at most once per minute.</summary>
+        /// <summary>Return the first discovered key accepted by the main key's pattern, rereading files at most once per minute.</summary>
         public static Found Find(ServiceDefinition d)
         {
             if (d == null || !d.UsesKey || Settings.Current == null || !Settings.Current.FindKeys) return null;
@@ -65,17 +65,42 @@ namespace AIMeter
         /// </summary>
         public static Found Find(ServiceDefinition d, IEnumerable<string> ids, IEnumerable<string> env)
         {
+            return Find(d, ids, env, null);
+        }
+
+        /// <summary>Find the first discovered key that accept admits, rather than rejecting a later key because the first did not match.</summary>
+        public static Found Find(ServiceDefinition d, IEnumerable<string> ids, IEnumerable<string> env, Func<string, string> accept)
+        {
             if (d == null || !d.UsesKey || Settings.Current == null || !Settings.Current.FindKeys) return null;
             var idList = ids.ToList();
             var envList = env != null ? env.ToList() : new List<string>();
             string wsl = Probe.WslHomeUp;
-            return SearchAll(d, idList, envList, Probe.Home, false).FirstOrDefault()
-                ?? (wsl != null ? SearchAll(d, idList, envList, wsl, true).FirstOrDefault() : null);
+            return SearchAccepted(d, idList, envList, Probe.Home, false, accept)
+                ?? (wsl != null ? SearchAccepted(d, idList, envList, wsl, true, accept) : null);
         }
 
         public static void Forget() { lock (cache) cache.Clear(); }
 
-        private static Found Search(ServiceDefinition d, string home, bool wsl) { return SearchAll(d, home, wsl).FirstOrDefault(); }
+        /// <summary>The first main key in one home accepted by the definition's pattern.</summary>
+        private static Found Search(ServiceDefinition d, string home, bool wsl)
+        {
+            var ids = ServiceDefinition.Strings(d.Auth, "ids").DefaultIfEmpty(d.Id).ToList();
+            var env = ServiceDefinition.Strings(d.Auth, "env").ToList();
+            return SearchAccepted(d, ids, env, home, wsl, key => ServiceDefinition.SlotText(d.Auth, key));
+        }
+
+        /// <summary>The first key in one home that accept admits, with the accepted value and its original source metadata.</summary>
+        internal static Found SearchAccepted(ServiceDefinition d, IEnumerable<string> ids, IEnumerable<string> env, string home, bool wsl, Func<string, string> accept)
+        {
+            foreach (var found in SearchAll(d, ids, env, home, wsl))
+            {
+                string key = accept == null ? found.Key : accept(found.Key);
+                if (key == null) continue;
+                found.Key = key;
+                return found;
+            }
+            return null;
+        }
 
         /// <summary>Keys in one home, lazily: taking the first one reads no further files.</summary>
         internal static IEnumerable<Found> SearchAll(ServiceDefinition d, string home, bool wsl)
@@ -98,7 +123,7 @@ namespace AIMeter
                     foreach (var name in envList)
                     {
                         string v = Resolve(FromFile(name, file), home, wsl);
-                        if (v != null) { yield return new Found { Key = v, Source = s[0] + where, App = s[0], Home = home, Wsl = wsl, File = file }; break; }
+                        if (v != null) yield return new Found { Key = v, Source = s[0] + where, App = s[0], Home = home, Wsl = wsl, File = file };
                     }
                     continue;
                 }
@@ -112,7 +137,6 @@ namespace AIMeter
                     {
                         yield return new Found { Key = v, Source = s[0] + where, App = s[0], Alias = id, Home = home, Wsl = wsl,
                                                  File = Path.Combine(home, s[1]), Entry = path.Contains('.') ? path.Substring(0, path.LastIndexOf('.')) : null };
-                        break;
                     }
                 }
             }
@@ -120,7 +144,7 @@ namespace AIMeter
             foreach (var name in envList)
             {
                 string v = FromProfiles(name, home);
-                if (Plausible(v)) { yield return new Found { Key = v, Source = L.T("shell profile") + where, App = "profile", Home = home, Wsl = wsl }; break; }
+                if (Plausible(v)) yield return new Found { Key = v, Source = L.T("shell profile") + where, App = "profile", Home = home, Wsl = wsl };
             }
         }
 

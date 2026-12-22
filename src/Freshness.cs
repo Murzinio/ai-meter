@@ -167,8 +167,8 @@ namespace AIMeter
     }
 
     /// <summary>
-    /// Upstream rate limits, per provider id. A service that answers 429, or 503 with Retry-After, is not contacted
-    /// again before the time it asked for, whether the read is periodic or requested through MCP.
+    /// Upstream rate limits, per provider id or independent request scope. A service that answers 429, or 503 with
+    /// Retry-After, is not contacted again before the time it asked for, whether the read is periodic or requested through MCP.
     /// </summary>
     internal static class NetworkBackoff
     {
