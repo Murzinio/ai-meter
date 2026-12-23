@@ -36,10 +36,16 @@ namespace AIMeter
             File.WriteAllText(creds, "{\"claudeAiOauth\":{\"subscriptionType\":\"pro\"}}");
             Assert(provider.RefreshPlan(probe, creds) == "pro", "The plan was not read from the sign-in.");
             File.WriteAllText(creds, "{\"claudeAiOauth\":{\"subscriptionType\":\"max\"}}");
-            Assert(provider.RefreshPlan(probe, creds) == "max", "An upgraded plan was not picked up.");
-            Assert(new ClaudeProvider(settings).RefreshPlan(probe, creds) == "max", "The upgraded plan was not saved.");
+            // Both plans have the same length, and two quick writes can share a modification time.
+            File.SetLastWriteTimeUtc(creds, DateTime.UtcNow.AddMinutes(1));
+            using (new FileStream(creds, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert(provider.RefreshPlan(probe, creds) == "pro", "A locked sign-in cleared the last known plan.");
+            Assert(provider.RefreshPlan(probe, creds) == "max", "An upgraded plan was not picked up once the sign-in could be read.");
             File.WriteAllText(creds, "{}");
             Assert(provider.RefreshPlan(probe, creds) == "max", "A sign-in without a plan cleared the last known one.");
+            Assert(new ClaudeProvider(settings).RefreshPlan(new Probe(settings), creds) == "max", "The upgraded plan was not saved.");
+            File.Delete(creds);
+            Assert(provider.RefreshPlan(probe, creds) == "max", "A missing sign-in cleared the last known plan.");
         }
 
         private static void ClaudeApiCredits()

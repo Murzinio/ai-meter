@@ -576,15 +576,28 @@ namespace AIMeter
 
         /// <summary>
         /// The plan named by the sign-in, read again whenever the credentials file changes, so an upgrade or another
-        /// account shows. The last known plan is kept while the file names none.
+        /// account shows. The last known plan is kept while the file names none or cannot be read.
         /// </summary>
         internal string RefreshPlan(Probe p, string credsPath)
         {
-            string current = p.Cached("claude-plan:" + credsPath, new FileInfo(credsPath),
-                () => Json.Str(Json.Obj(Json.ParseFile(credsPath), "claudeAiOauth"), "subscriptionType")) as string;
+            var fi = new FileInfo(credsPath);
+            if (!fi.Exists) return plan;
+            string current;
+            try
+            {
+                current = p.Cached("claude-plan:" + credsPath, fi, () =>
+                {
+                    var d = Json.ParseFile(credsPath);
+                    // Thrown so that nothing is cached and the file is read again next time.
+                    if (d == null) throw new IOException("The sign-in could not be read.");
+                    return Json.Str(Json.Obj(d, "claudeAiOauth"), "subscriptionType");
+                }) as string;
+            }
+            catch (IOException) { return plan; }
             if (!string.IsNullOrEmpty(current) && current != plan)
             {
                 plan = current;
+                apiFetchedAt = DateTime.MinValue;   // The default API credit amount follows the plan.
                 SavePlan();
             }
             return plan;
