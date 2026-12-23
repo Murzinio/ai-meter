@@ -25,6 +25,7 @@ namespace AIMeter
             test("A refresh before the first reading that runs out of time reports only the services still reading as timed out", ColdStartPartlyPending);
             test("A refresh before the first reading whose time ends with that reading reports the services still reading as timed out", ColdStartNoTimeLeft);
             test("suggest_service reports unknown room as unknown and ranks it after known room", SuggestUnknown);
+            test("suggest_service keeps a service whose own account reads on after its main key was refused", SuggestRefusedMain);
             test("Retry-After is read as seconds or an HTTP date and capped", RetryAfter);
             test("MCP relay and pipe carry requests from a separate process", Relay);
             test("A client that disconnects abruptly leaves the MCP pipe serving", AbruptDisconnect);
@@ -401,6 +402,28 @@ namespace AIMeter
             var last = rows.Last();
             Assert(last.ContainsKey("remaining_percent") && last["remaining_percent"] == null && Json.Str(last, "quota") == "unknown", "Unknown room was not reported as unknown.");
             Assert(Json.Bool(rows[1], "stale"), "A stale reading is not marked.");
+        }
+
+        private static void SuggestRefusedMain()
+        {
+            var snap = new Snapshot();
+            var mimo = new ProviderState { Id = "mimo", Name = "Xiaomi MiMo", NeedsLogin = true, Notice = "The key was not accepted" };
+            mimo.Usage = new Usage { Source = "live", At = DateTime.Now };
+            mimo.Usage.Windows.Add(new UsageWindow { Label = "Plan credits", Short = UsageWindow.ShortMonth, Used = 10, ResetsAt = DateTime.Now.AddDays(2) });
+            snap.Providers.Add(mimo);
+            var server = new McpServer(() => snap, () => false);
+
+            var rows = ((IList)CallTool(server, "suggest_service", "{}")["services"]).OfType<Dictionary<string, object>>().ToList();
+            var entry = rows.SingleOrDefault(r => Json.Str(r, "service") == "mimo");
+            Assert(entry != null, "A refused main key hid the service's own account from suggest_service.");
+            Assert(Json.Bool(entry, "needs_sign_in"), "The suggestion did not mark the refused main key.");
+            Assert(Math.Abs(Json.Num(entry, "remaining_percent").Value - 90) < 1e-9, "The own account's room was not reported.");
+
+            // With no fresh reading the service is still dropped.
+            mimo.Usage = new Usage { Source = "cache", At = DateTime.Now.AddHours(-1) };
+            mimo.Usage.Windows.Add(new UsageWindow { Label = "Plan credits", Short = UsageWindow.ShortMonth, Used = 10 });
+            rows = ((IList)CallTool(server, "suggest_service", "{}")["services"]).OfType<Dictionary<string, object>>().ToList();
+            Assert(!rows.Any(r => Json.Str(r, "service") == "mimo"), "A service with only a cached reading was suggested despite needing sign-in.");
         }
 
         private static void RetryAfter()

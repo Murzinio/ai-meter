@@ -615,8 +615,9 @@ namespace AIMeter
                     bool needed;
                     lock (DefinedProvider.NeedsExtraKey) needed = DefinedProvider.NeedsExtraKey.Contains(d.Id + "." + slot);
                     if (!saved && !needed) continue;
+                    // A saved value that was refused or is missing says what it needs, not just "Saved".
                     rows.Add(Row(null, L.T(Json.Str(spec, "label") ?? slot),
-                        saved ? L.T("Saved") : L.T(Json.Str(spec, "description") ?? ""),
+                        saved ? (needed ? L.T(Json.Str(spec, "notice") ?? Json.Str(spec, "description") ?? "Saved") : L.T("Saved")) : L.T(Json.Str(spec, "description") ?? ""),
                         saved ? Button(L.T("Remove"), () => { ApiKeys.Remove(d.Id + "." + slot); C.RefreshNow(); Build(); }, false)
                               : Button(L.T("Add key…"), () => C.EnterApiKey(d, slot), true)));
                 }

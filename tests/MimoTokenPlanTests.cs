@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -37,6 +38,10 @@ namespace AIMeter
             test("A Token Plan rate limit does not back off the pay-as-you-go requests", PlanRateLimitStaysWithPlan);
             test("The MiMo card keeps its budget row beside all eight account rows", CardKeepsBudgetRow);
             test("Cached rows of an additional request end at their reset", CachedRowsEndAtReset);
+            test("A saved plan key finds its own cluster's address when the file lists another cluster first", SavedKeyFindsOwnCluster);
+            test("A plan-only card whose Token Plan failed says what the plan needs, not a pay-as-you-go key", PlanFailureNotice);
+            test("A changed pay-as-you-go key keeps the Token Plan's cached rows through its own backoff", MainKeyChangeKeepsPlanCache);
+            test("A changed Token Plan key starts with a clean backoff after a rate limit", ChangedPlanKeyAfterRateLimit);
         }
 
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
@@ -280,6 +285,15 @@ namespace AIMeter
 
         private static string Problem(DefinedProvider p) { return (string)typeof(DefinedProvider).GetField("problem", Private).GetValue(p); }
 
+        private static string ProblemFix(DefinedProvider p) { return (string)typeof(DefinedProvider).GetField("problemFix", Private).GetValue(p); }
+
+        /// <summary>Call an MCP tool and return its structuredContent.</summary>
+        private static Dictionary<string, object> McpCall(McpServer server, string name)
+        {
+            var reply = Json.Parse(server.Handle("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}"));
+            return Json.Obj(Json.Obj(reply, "result"), "structuredContent");
+        }
+
         private static object Spend(DefinedProvider p) { return typeof(DefinedProvider).GetField("spend", Private).GetValue(p); }
 
         private static ProviderState Collect(DefinedProvider p)
@@ -350,6 +364,10 @@ namespace AIMeter
                     Assert(state.Usage != null && state.Usage.Windows.Count == 3 && !state.Usage.Windows.Any(w => w.Budget)
                             && state.Notice == L.T(Problem(p)) && state.NeedsLogin,
                         "The plan rows hid the refusal, kept the old budget or produced a false Connected status.");
+                    var snap = new Snapshot(); snap.Providers.Add(state);
+                    var suggested = (IList)McpCall(new McpServer(() => snap, () => false), "suggest_service")["services"];
+                    Assert(suggested.OfType<Dictionary<string, object>>().Any(s => Json.Str(s, "service") == "mimo"),
+                        "A refused pay-as-you-go key hid the Token Plan from suggest_service.");
                     lock (plan.Requests) Assert(plan.Requests.Count == 2, "The Token Plan was not read beside both pay-as-you-go answers.");
                 }
                 finally
@@ -734,6 +752,161 @@ namespace AIMeter
                 {
                     ApiKeys.Remove("mimo");
                     ApiKeys.Remove("mimo.plan");
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void SavedKeyFindsOwnCluster()
+        {
+            var d = Definition();
+            var planSpec = Json.Obj(Json.Obj(d.Raw, "keys"), "plan");
+            var planIds = ServiceDefinition.Strings(planSpec, "ids").ToList();
+            // The file lists the ams entry first; the key saved in Settings belongs to sgp.
+            string json = "{\"xiaomi-token-plan-ams\":{\"type\":\"api\",\"key\":\"" + TokenPlanKey("ams") + "\",\"metadata\":{\"base_url\":\"" + ClusterBase("ams") + "\"}},"
+                + "\"xiaomi-token-plan-sgp\":{\"type\":\"api\",\"key\":\"" + TokenPlanKey("sgp") + "\",\"metadata\":{\"base_url\":\"" + ClusterBase("sgp") + "\"}}}";
+            string home = Home(@".local\share\mimocode\auth.json", json);
+
+            var found = KeyFinder.SearchAccepted(d, planIds, null, home, false, DefinedProvider.BesideAccept(planSpec, TokenPlanKey("sgp")));
+            Assert(found != null && found.Key == TokenPlanKey("sgp") && found.Alias == "xiaomi-token-plan-sgp",
+                "The saved plan key's own entry was not found when another cluster was listed first.");
+            Assert(KeyFinder.Beside(found, "metadata.base_url", null) == ClusterBase("sgp"),
+                "The saved plan key did not get its own cluster's address.");
+
+            // A saved key the file does not hold: no address is taken from another cluster's entry.
+            Assert(KeyFinder.SearchAccepted(d, planIds, null, home, false, DefinedProvider.BesideAccept(planSpec, TokenPlanKey("cn"))) == null,
+                "An address was taken from another cluster's entry for a key the file does not hold.");
+
+            // No saved key: the first accepted entry, as before.
+            var first = KeyFinder.SearchAccepted(d, planIds, null, home, false, DefinedProvider.BesideAccept(planSpec, null));
+            Assert(first != null && first.Key == TokenPlanKey("ams"), "Without a saved key the first cluster's entry was not used.");
+        }
+
+        private static void PlanFailureNotice()
+        {
+            ClearOffers();
+            // A refused Token Plan key and no pay-as-you-go key: the card names the plan key, not a pay-as-you-go key.
+            using (var plan = new Recorder(Sample, path => path.Contains("token_plan") ? 401 : 200))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(plan.Url);
+                    Fetch(p, null);
+                    Assert(Live(p) == null, "A refused Token Plan still showed rows.");
+                    Assert(Problem(p) != null && Problem(p).Contains("Token Plan key") && Problem(p).Contains("not accepted"),
+                        "The plan-only card did not name the refused Token Plan key: " + Problem(p));
+                    Assert(ProblemFix(p) == "slot:plan", "The notice did not offer the plan key slot: " + ProblemFix(p));
+                    var state = Collect(p);
+                    Assert(state.Notice == L.T(Problem(p)) && state.NeedsLogin, "The plan refusal notice did not reach the card.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    ClearOffers();
+                }
+            }
+
+            // No cluster address saved and no pay-as-you-go key: the card asks for the cluster address.
+            using (var plan = new Recorder(Sample))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                try
+                {
+                    var p = Provider(plan.Url);
+                    Fetch(p, null);
+                    Assert(Live(p) == null, "Rows appeared for a request that was never sent.");
+                    Assert(Problem(p) == "Add the cluster address of your Token Plan in Settings to see its credits",
+                        "The plan-only card did not ask for the cluster address: " + Problem(p));
+                    Assert(ProblemFix(p) == "slot:base", "The notice did not offer the cluster address slot: " + ProblemFix(p));
+                    lock (plan.Requests) Assert(plan.Requests.Count == 0, "A Token Plan request went out without its cluster address.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo.plan");
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void MainKeyChangeKeepsPlanCache()
+        {
+            NetworkBackoff.Clear();
+            ClearOffers();
+            int planCalls = 0;
+            using (var payg = new Recorder(PaygAnswer))
+            using (var plan = new Recorder(Sample, path => ++planCalls == 1 ? 200 : 429))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    Assert(Live(p).Windows.Count == 8, "The fixture did not start with both accounts.");
+
+                    Fetch(p, Token(p));   // The plan answers 429 now; its rows stay, cached.
+                    Assert(Live(p).Windows.Count == 8, "The plan's rate limit dropped its cached rows.");
+
+                    ApiKeys.Save("mimo", "sk-" + new string('8', 48));   // A different pay-as-you-go key.
+                    Fetch(p, Token(p));
+                    var live = Live(p);
+                    Assert(live.Windows.Count == 8, "A changed pay-as-you-go key dropped the plan's cached rows: " + live.Windows.Count);
+                    Assert(live.Windows.Where(w => w.Label == "Plan credits" || w.Label == "Credits left" || w.Label == "Monthly credits")
+                            .All(w => w.CachedAt.HasValue),
+                        "The plan's rows were not marked cached through its own backoff.");
+                    lock (plan.Requests) Assert(plan.Requests.Count == 2, "The plan was asked again through its own rate-limit backoff.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    NetworkBackoff.Clear();
+                    ClearOffers();
+                }
+            }
+        }
+
+        private static void ChangedPlanKeyAfterRateLimit()
+        {
+            NetworkBackoff.Clear();
+            ClearOffers();
+            int planCalls = 0;
+            using (var payg = new Recorder(PaygAnswer))
+            using (var plan = new Recorder(Sample, path => ++planCalls == 1 ? 429 : 200))
+            using (new WithoutDiscovery())
+            {
+                ApiKeys.Save("mimo", PayAsYouGoKey);
+                ApiKeys.Save("mimo.plan", TokenPlanKey("ams"));
+                ApiKeys.Save("mimo.base", plan.Url + "/v1");
+                try
+                {
+                    var p = Provider(payg.Url);
+                    Fetch(p, Token(p));
+                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The rate-limited plan was not asked once.");
+                    Assert(Live(p).Windows.Count == 5, "A rate-limited plan showed rows it never read.");
+
+                    Fetch(p, Token(p));
+                    lock (plan.Requests) Assert(plan.Requests.Count == 1, "The plan ignored its own rate-limit backoff.");
+
+                    ApiKeys.Save("mimo.plan", TokenPlanKey("sgp"));
+                    Fetch(p, Token(p));
+                    lock (plan.Requests) Assert(plan.Requests.Count == 2, "A changed plan key kept the old key's rate-limit backoff.");
+                    Assert(Live(p).Windows.Count == 8, "The plan rows did not return for the changed key.");
+                }
+                finally
+                {
+                    ApiKeys.Remove("mimo");
+                    ApiKeys.Remove("mimo.plan");
+                    ApiKeys.Remove("mimo.base");
+                    NetworkBackoff.Clear();
                     ClearOffers();
                 }
             }
