@@ -204,11 +204,7 @@ namespace AIMeter
                 if (fresh != null) { live = fresh; needsLogin = false; }
             }
 
-            if (creds != null && plan == null)
-            {
-                plan = Json.Str(Json.Obj(Json.ParseFile(creds), "claudeAiOauth"), "subscriptionType");
-                SavePlan();
-            }
+            if (creds != null) RefreshPlan(p, creds);
             st.Plan = plan;
 
             Usage fallback = AppCachedUsage(p);
@@ -576,6 +572,22 @@ namespace AIMeter
                 if (Json.Num(u, "sd") != null) usage.Windows.Add(new UsageWindow { Label = "Week", Short = UsageWindow.ShortWeek, Used = Json.Num(u, "sd").Value });
                 return usage;
             }) as Usage;
+        }
+
+        /// <summary>
+        /// The plan named by the sign-in, read again whenever the credentials file changes, so an upgrade or another
+        /// account shows. The last known plan is kept while the file names none.
+        /// </summary>
+        internal string RefreshPlan(Probe p, string credsPath)
+        {
+            string current = p.Cached("claude-plan:" + credsPath, new FileInfo(credsPath),
+                () => Json.Str(Json.Obj(Json.ParseFile(credsPath), "claudeAiOauth"), "subscriptionType")) as string;
+            if (!string.IsNullOrEmpty(current) && current != plan)
+            {
+                plan = current;
+                SavePlan();
+            }
+            return plan;
         }
 
         /// <summary>Remember the plan whilst WSL is off; limits remain in the saved raw response.</summary>
