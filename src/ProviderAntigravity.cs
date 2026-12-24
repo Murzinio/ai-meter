@@ -15,6 +15,8 @@ namespace AIMeter
     /// Antigravity CLI on the PC (Windows, or WSL when already running); when it expires the CLI itself renews it ("agy models"), never AI Meter.
     /// The CLI keeps that sign-in in the operating system's credential store (on Windows, Credential Manager) and
     /// writes its token file only where no store answers, as in WSL; older versions always wrote the file.
+    /// A sign-in made since CLI 1.5.30 is a "unified" one, under a name of its own in either place; an earlier one stays
+    /// under the old name until the user signs in again.
     /// The Gemini app does not expose its limits, so they are not shown here.
     /// </summary>
     internal sealed class AntigravityProvider : Provider
@@ -23,12 +25,15 @@ namespace AIMeter
         private const string TokenFile = @".gemini\antigravity-cli\antigravity-oauth-token";
         // go-keyring's "service:user" target for service "gemini" and user "antigravity".
         internal const string CredentialTarget = "gemini:antigravity";
+        private const string UnifiedCredentialTarget = CredentialTarget + "-unified", UnifiedTokenFile = TokenFile + "-unified";
+        // Empty files the CLI keeps while the unified sign-in is the one in use: one for the credential store, one for its token file.
+        private const string UnifiedCredentialMarker = @".gemini\antigravity-unified-session", UnifiedFileMarker = UnifiedTokenFile + "-session";
 
-        private enum Place { None, Windows, Wsl }
+        internal enum Place { None, Windows, Wsl }
 
         private readonly Settings S;
         private Usage live;
-        private string plan, project;
+        private string plan, project, account;
         private DateTime fetchedAt = DateTime.MinValue, refreshedAt = DateTime.MinValue;
         private bool needsLogin;
 
@@ -39,7 +44,11 @@ namespace AIMeter
         public override bool Enabled(Settings s) { return s.AntigravityEnabled; }
 
         /// <summary>Antigravity CLI signed in on Windows (the WSL sign-in is visible only while WSL is running).</summary>
-        public static bool Detected() { return WindowsCredentials.Exists(CredentialTarget) || File.Exists(Path.Combine(Probe.Home, TokenFile)); }
+        public static bool Detected()
+        {
+            return WindowsCredentials.Exists(UnifiedCredentialTarget) || WindowsCredentials.Exists(CredentialTarget)
+                || File.Exists(Path.Combine(Probe.Home, UnifiedTokenFile)) || File.Exists(Path.Combine(Probe.Home, TokenFile));
+        }
 
         public override void InvalidateNetwork() { fetchedAt = DateTime.MinValue; }
 
@@ -51,11 +60,12 @@ namespace AIMeter
             {
                 fetchedAt = DateTime.Now;
                 Place place;
-                string token = Token(p, out place);
-                if (token == null) needsLogin = place == Place.None || !TryRefresh(p, place, out token);
-                if (token != null)
+                var signIn = Valid(SignIns(p), DateTime.Now, out place);
+                if (signIn == null) needsLogin = place == Place.None || !TryRefresh(p, place, out signIn);
+                if (signIn != null)
                 {
-                    var fresh = Fetch(token);
+                    Follow(signIn);
+                    var fresh = Fetch(Json.Str(Json.Obj(signIn, "token"), "access_token"), AccountTrack(signIn));
                     if (fresh != null) { live = fresh; needsLogin = false; }
                 }
             }
@@ -69,18 +79,30 @@ namespace AIMeter
             return st;
         }
 
-        /// <summary>Antigravity CLI access token, if still valid; place = where a sign-in is stored (even if expired).</summary>
-        private static string Token(Probe p, out Place place)
+        /// <summary>
+        /// The first sign-in whose access token is still valid, or null; place = where a sign-in is stored (even if expired).
+        /// </summary>
+        internal static Dictionary<string, object> Valid(IEnumerable<KeyValuePair<Place, Dictionary<string, object>>> signIns, DateTime now, out Place place)
         {
             place = Place.None;
-            foreach (var signIn in SignIns(p))
+            bool unified = false;
+            foreach (var signIn in signIns)
             {
                 if (Json.Obj(signIn.Value, "token") == null) continue;
-                if (place == Place.None) place = signIn.Key;
-                string token = AccessToken(signIn.Value, DateTime.Now);
-                if (token != null) return token;
+                // An expired unified sign-in waits for the CLI to renew it: a token file beside it is older, perhaps another account's.
+                if (unified && signIn.Key == place) continue;
+                if (place == Place.None) { place = signIn.Key; unified = AccountTrack(signIn.Value) != null; }
+                if (AccessToken(signIn.Value, now) != null) return signIn.Value;
             }
             return null;
+        }
+
+        /// <summary>Forget what was read for another account, or another kind of sign-in: its project, plan and quotas.</summary>
+        internal void Follow(Dictionary<string, object> signIn)
+        {
+            string current = AccountTrack(signIn) + "|" + Json.Str(signIn, "id_token_email");
+            if (account != null && current != account) { project = plan = null; live = null; }
+            account = current;
         }
 
         /// <summary>
@@ -89,9 +111,37 @@ namespace AIMeter
         /// </summary>
         private static IEnumerable<KeyValuePair<Place, Dictionary<string, object>>> SignIns(Probe p)
         {
-            yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Windows, SignIn(WindowsCredentials.Read(CredentialTarget)));
-            yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Windows, Json.ParseFile(Path.Combine(Probe.Home, TokenFile)));
-            if (p.WslUp) yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Wsl, Json.ParseFile(Path.Combine(p.WslHome, TokenFile)));
+            yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Windows, InUse(File.Exists(Path.Combine(Probe.Home, UnifiedCredentialMarker)),
+                SignIn(WindowsCredentials.Read(UnifiedCredentialTarget)), SignIn(WindowsCredentials.Read(CredentialTarget))));
+            yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Windows, FileSignIn(Probe.Home));
+            if (p.WslUp) yield return new KeyValuePair<Place, Dictionary<string, object>>(Place.Wsl, FileSignIn(p.WslHome));
+        }
+
+        /// <summary>The sign-in in the CLI's token files under a home folder, or null.</summary>
+        internal static Dictionary<string, object> FileSignIn(string home)
+        {
+            return InUse(File.Exists(Path.Combine(home, UnifiedFileMarker)),
+                Json.ParseFile(Path.Combine(home, UnifiedTokenFile)), Json.ParseFile(Path.Combine(home, TokenFile)));
+        }
+
+        /// <summary>
+        /// Of the two sign-ins one place can hold, the one the CLI uses: unified when its marker exists, otherwise the
+        /// earlier kind; the other only when that one is missing. They may belong to different accounts, so an expired
+        /// one is renewed rather than replaced by the other.
+        /// </summary>
+        internal static Dictionary<string, object> InUse(bool unifiedMarker, Dictionary<string, object> unified, Dictionary<string, object> earlier)
+        {
+            var first = unifiedMarker ? unified : earlier;
+            return Json.Obj(first, "token") != null ? first : unifiedMarker ? earlier : unified;
+        }
+
+        /// <summary>
+        /// The account track that requests with this sign-in must name. A unified sign-in covers personal and business
+        /// plans: without the track the service gives no project and placeholder quotas. Null for the earlier kind.
+        /// </summary>
+        internal static string AccountTrack(Dictionary<string, object> signIn)
+        {
+            return signIn != null && Json.Bool(signIn, "unified") ? "consumer" : null;
         }
 
         /// <summary>The sign-in document from a Credential Manager secret: the token file's JSON, in UTF-8. Null when it is not that.</summary>
@@ -113,9 +163,9 @@ namespace AIMeter
         /// Expired sign-in: Antigravity CLI renews it with a request that uses no quota (the model list), at most
         /// every 30 minutes. In WSL only if it is already running.
         /// </summary>
-        private bool TryRefresh(Probe p, Place place, out string token)
+        private bool TryRefresh(Probe p, Place place, out Dictionary<string, object> signIn)
         {
-            token = null;
+            signIn = null;
             if ((DateTime.Now - refreshedAt).TotalMinutes < 30) return false;
             refreshedAt = DateTime.Now;
             if (place == Place.Wsl)
@@ -130,17 +180,17 @@ namespace AIMeter
                 Probe.Run(exe, "models", 70000, null);
             }
             Place again;
-            token = Token(p, out again);
-            return token != null;
+            signIn = Valid(SignIns(p), DateTime.Now, out again);
+            return signIn != null;
         }
 
         /// <summary>Antigravity CLI on Windows, or null when it is not installed.</summary>
         public static string CliPath() { return CliPath(Probe.Home, Probe.LocalAppData); }
 
-        /// <summary>The installer's folders (~\.local\bin, then Programs\Antigravity CLI), then PATH.</summary>
+        /// <summary>The installer's folder (agy\bin), those of earlier installers (~\.local\bin, then Programs\Antigravity CLI), then PATH.</summary>
         internal static string CliPath(string home, string localAppData)
         {
-            return new[] { Path.Combine(home, @".local\bin\agy.exe"), Path.Combine(localAppData, @"Programs\Antigravity CLI\agy.exe") }.FirstOrDefault(File.Exists)
+            return new[] { Path.Combine(localAppData, @"agy\bin\agy.exe"), Path.Combine(home, @".local\bin\agy.exe"), Path.Combine(localAppData, @"Programs\Antigravity CLI\agy.exe") }.FirstOrDefault(File.Exists)
                 ?? ServiceDefinition.OnPath("agy.exe") ?? ServiceDefinition.OnPath("agy.cmd");
         }
 
@@ -154,21 +204,24 @@ namespace AIMeter
             return null;
         }
 
-        private Usage Fetch(string token)
+        private Usage Fetch(string token, string track)
         {
             try
             {
                 if (project == null)
                 {
-                    var load = Post(Hosts[1], "loadCodeAssist", token, "{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}");
-                    var tier = Json.Obj(load, "paidTier") ?? Json.Obj(load, "currentTier");
-                    plan = PlanName(Json.Str(tier, "id"), Json.Str(tier, "name"));
-                    project = Json.Str(load, "cloudaicompanionProject") ?? "";
+                    var load = Post(Hosts[1], "loadCodeAssist", token, track, "{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}");
+                    if (load != null) // Refused: asked again at the next read.
+                    {
+                        var tier = Json.Obj(load, "paidTier") ?? Json.Obj(load, "currentTier");
+                        plan = PlanName(Json.Str(tier, "id"), Json.Str(tier, "name"));
+                        project = Json.Str(load, "cloudaicompanionProject") ?? "";
+                    }
                 }
-                string body = "{\"project\":" + Json.Serialize(project) + "}";
+                string body = "{\"project\":" + Json.Serialize(project ?? "") + "}";
                 foreach (var host in Hosts)
                 {
-                    var d = Post(host, "retrieveUserQuotaSummary", token, body);
+                    var d = Post(host, "retrieveUserQuotaSummary", token, track, body);
                     var u = Parse(d);
                     if (u != null) return u;
                 }
@@ -184,13 +237,14 @@ namespace AIMeter
         }
 
         /// <summary>One API call; null if the service rejects it (e.g. host not enabled for the account).</summary>
-        private static Dictionary<string, object> Post(string host, string method, string token, string body)
+        private static Dictionary<string, object> Post(string host, string method, string token, string track, string body)
         {
             var req = (HttpWebRequest)WebRequest.Create(host + "/v1internal:" + method);
             req.Method = "POST";
             req.ContentType = "application/json";
             req.Accept = "application/json";
             req.Headers["Authorization"] = "Bearer " + token;
+            if (track != null) req.Headers["X-Aicode-Account-Track"] = track;
             // daily-cloudcode-pa returns the Gemini and Argon groups only for a recent Antigravity client version in the
             // User-Agent; older or unknown values get just "Claude and GPT models". The version value is what matters.
             req.UserAgent = "antigravity/hub/2.24.0 (aidev_client; os_type=windows; arch=amd64; cl=963137146)";

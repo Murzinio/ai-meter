@@ -18,6 +18,8 @@ namespace AIMeter
         {
             test("Claude Code, Codex and Antigravity CLI are found where their installers and npm put them", AgentPrograms);
             test("Antigravity CLI's sign-in is read from Credential Manager, where the CLI keeps it on Windows", AntigravityCredential);
+            test("Antigravity CLI's unified sign-in is used when the CLI uses it, and names its account track", AntigravityUnified);
+            test("An expired unified Antigravity sign-in is renewed, not replaced, and another account starts afresh", AntigravityAccounts);
             test("Docker Desktop's distribution is never chosen as the WSL distribution", DockerDistribution);
             test("Codex without its program says so on its card", CodexWithoutProgram);
             test("A service that fails every cycle keeps its card with a notice and is logged once", FailingService);
@@ -99,7 +101,9 @@ namespace AIMeter
                 string programs = Touch(local, @"Programs\Antigravity CLI\agy.exe");
                 Assert(AntigravityProvider.CliPath(home, local) == programs, "Antigravity CLI in Programs was not found.");
                 string agy = Touch(home, @".local\bin\agy.exe");
-                Assert(AntigravityProvider.CliPath(home, local) == agy, "Antigravity CLI in .local\\bin did not come first.");
+                Assert(AntigravityProvider.CliPath(home, local) == agy, "Antigravity CLI in .local\\bin did not come before Programs.");
+                string installed = Touch(local, @"agy\bin\agy.exe");
+                Assert(AntigravityProvider.CliPath(home, local) == installed, "Antigravity CLI in its installer's folder did not come first.");
             }
             finally { Environment.SetEnvironmentVariable("PATH", savedPath); }
         }
@@ -212,6 +216,75 @@ namespace AIMeter
             Assert(AntigravityProvider.AccessToken(signIn(document("", now.AddHours(1))), now) == null, "An empty token was used.");
             Assert(AntigravityProvider.SignIn(null) == null && AntigravityProvider.SignIn(new byte[0]) == null && signIn("not json") == null, "A secret that is not a sign-in was accepted.");
             Assert(AntigravityProvider.AccessToken(signIn("{\"auth_method\":\"consumer\"}"), now) == null, "A document without a token gave one.");
+        }
+
+        private static void AntigravityUnified()
+        {
+            string home = Path.Combine(Settings.Folder, "agy-unified"), folder = Path.Combine(home, @".gemini\antigravity-cli");
+            Directory.CreateDirectory(folder);
+            string earlier = Path.Combine(folder, "antigravity-oauth-token"), unified = earlier + "-unified", marker = unified + "-session";
+            Func<string> read = () => Json.Str(Json.Obj(AntigravityProvider.FileSignIn(home), "token"), "access_token");
+            Assert(AntigravityProvider.FileSignIn(home) == null, "A sign-in was found in an empty folder.");
+
+            // As CLI 1.6 writes it: no id_token, and the kind of sign-in beside the token.
+            File.WriteAllText(unified, "{\"token\":{\"access_token\":\"new\",\"token_type\":\"Bearer\",\"refresh_token\":\"r\",\"expiry\":\"2020-01-01T00:00:00Z\"}," +
+                "\"auth_method\":\"consumer\",\"unified\":true,\"id_token_email\":\"someone@example.com\"}");
+            Assert(read() == "new", "The only sign-in, a unified one, was not found without its marker.");
+            Assert(AntigravityProvider.AccountTrack(AntigravityProvider.FileSignIn(home)) == "consumer", "A unified sign-in does not name its account track.");
+
+            File.WriteAllText(earlier, "{\"token\":{\"access_token\":\"old\",\"expiry\":\"2099-01-01T00:00:00Z\"},\"auth_method\":\"consumer\"}");
+            Assert(read() == "old", "Without the marker the earlier sign-in is the one in use.");
+            Assert(AntigravityProvider.AccountTrack(AntigravityProvider.FileSignIn(home)) == null, "An earlier sign-in names an account track.");
+
+            // Expired but in use: the CLI must renew it. The earlier one, still valid, may be another account's.
+            File.WriteAllText(marker, "");
+            Assert(read() == "new", "The earlier sign-in took the place of the unified one in use.");
+            File.Delete(unified);
+            Assert(read() == "old", "A marker without its sign-in hid the earlier one.");
+        }
+
+        private static Dictionary<string, object> AntigravitySignIn(string token, string email, bool unified, DateTime expiry)
+        {
+            return Json.Parse("{\"token\":{\"access_token\":\"" + token + "\",\"expiry\":\"" + new DateTimeOffset(expiry).ToString("o") + "\"}," +
+                (unified ? "\"unified\":true," : "") + "\"id_token_email\":\"" + email + "\"}");
+        }
+
+        private static void AntigravityAccounts()
+        {
+            var now = DateTime.Now;
+            var windows = AntigravityProvider.Place.Windows;
+            var expired = AntigravitySignIn("a", "a@example.com", true, now.AddHours(-1));
+            var file = AntigravitySignIn("b", "b@example.com", false, now.AddHours(1));
+            Func<Dictionary<string, object>, AntigravityProvider.Place, KeyValuePair<AntigravityProvider.Place, Dictionary<string, object>>> at =
+                (signIn, where) => new KeyValuePair<AntigravityProvider.Place, Dictionary<string, object>>(where, signIn);
+            AntigravityProvider.Place place;
+
+            Assert(AntigravityProvider.Valid(new[] { at(expired, windows), at(file, windows) }, now, out place) == null && place == windows,
+                "An old token file took the place of an expired unified sign-in.");
+            Assert(AntigravityProvider.Valid(new[] { at(null, windows), at(file, windows) }, now, out place) == file, "A token file alone was not used.");
+            var earlier = AntigravitySignIn("c", "b@example.com", false, now.AddHours(-1));
+            Assert(AntigravityProvider.Valid(new[] { at(earlier, windows), at(file, windows) }, now, out place) == file, "An older CLI's token file no longer stands in for an expired credential.");
+            Assert(AntigravityProvider.Valid(new[] { at(expired, windows), at(file, AntigravityProvider.Place.Wsl) }, now, out place) == file, "The sign-in in WSL was not used.");
+
+            const BindingFlags field = BindingFlags.Instance | BindingFlags.NonPublic;
+            var provider = new AntigravityProvider(Settings.Current);
+            Func<string, object> get = name => typeof(AntigravityProvider).GetField(name, field).GetValue(provider);
+            Action fill = () =>
+            {
+                typeof(AntigravityProvider).GetField("project", field).SetValue(provider, "p");
+                typeof(AntigravityProvider).GetField("plan", field).SetValue(provider, "pro");
+                typeof(AntigravityProvider).GetField("live", field).SetValue(provider, new Usage { At = now });
+            };
+            provider.Follow(file);
+            fill();
+            provider.Follow(earlier);
+            Assert(get("project") != null && get("live") != null, "A renewed sign-in lost its project and quotas.");
+            provider.Follow(AntigravitySignIn("e", "b@example.com", true, now.AddHours(1)));
+            Assert(get("project") == null && get("plan") == null && get("live") == null, "The other kind of sign-in kept the earlier kind's project, plan and quotas.");
+            provider.Follow(expired);
+            fill();
+            provider.Follow(AntigravitySignIn("d", "d@example.com", true, now.AddHours(1)));
+            Assert(get("project") == null && get("plan") == null && get("live") == null, "Another account of the same kind kept the previous one's project, plan and quotas.");
         }
     }
 }
